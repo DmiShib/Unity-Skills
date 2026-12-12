@@ -63,8 +63,13 @@
         },
         {
             "name": "com.tuyoogame.yooasset",
-            "expression": "[2.3.15,3.0)",
+            "expression": "[2.3.15,2.4.0-0)",
             "define": "YOO_ASSET"
+        },
+        {
+            "name": "com.tuyoogame.yooasset",
+            "expression": "[3.0.4,3.1.0-0)",
+            "define": "YOO_ASSET_3"
         },
         {
             "name": "com.unity.render-pipelines.core",
@@ -80,6 +85,26 @@
             "name": "com.unity.render-pipelines.high-definition",
             "expression": "[14.0.0,18.0.0)",
             "define": "HDRP"
+        },
+        {
+            "name": "com.unity.modules.animation",
+            "expression": "",
+            "define": "COM_UNITY_MODULES_ANIMATION"
+        },
+        {
+            "name": "com.unity.modules.physics",
+            "expression": "",
+            "define": "COM_UNITY_MODULES_PHYSICS"
+        },
+        {
+            "name": "com.unity.modules.physics2d",
+            "expression": "",
+            "define": "COM_UNITY_MODULES_PHYSICS2D"
+        },
+        {
+            "name": "com.unity.modules.particlesystem",
+            "expression": "",
+            "define": "COM_UNITY_MODULES_PARTICLESYSTEM"
         },
         {
             "name": "com.unity.timeline",

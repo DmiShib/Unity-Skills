@@ -4,6 +4,7 @@ using UnityEditorInternal;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnitySkills.Internal;
 
 namespace UnitySkills
 {
@@ -13,9 +14,30 @@ namespace UnitySkills
     [InitializeOnLoad]
     public static class EditorSkills
     {
+        internal static Func<bool> PlayingForTests;
+        internal static Action<bool> SetPlayingForTests;
+        internal static bool IsPlaying => PlayingForTests?.Invoke() ?? EditorApplication.isPlaying;
+
+        private static void SetPlaying(bool value)
+        {
+            if (SetPlayingForTests != null) SetPlayingForTests(value);
+            else EditorApplication.isPlaying = value;
+        }
+
         static EditorSkills()
         {
+            if (ImportWorkerGate.IsWorkerProcess) return;
+
             RecoverStalePlaymodeStepJobs();
+        }
+
+        [UnitySkill("editor_run_scenario", "Run persisted invoke/read/assert/wait_frames/wait_seconds/wait_condition steps through SkillRouter; executionMode defaults to play. Return an async job with actual/expected evidence and restore owned Play Mode/background settings.",
+            Category = SkillCategory.Editor, Operation = SkillOperation.Execute | SkillOperation.Analyze,
+            Tags = new[] { "scenario", "runtime", "assert", "test", "job" }, Outputs = new[] { "jobId", "kind", "waitUrl" },
+            RequiredParams = new[] { "steps" }, RiskLevel = "high", MutatesScene = true, MutatesAssets = true, MayEnterPlayMode = true, MayTriggerReload = true, SupportsDryRun = true)]
+        public static object EditorRunScenario(string steps, string executionMode = "play", int timeoutSeconds = 60)
+        {
+            return RuntimeScenarioService.Start(steps, executionMode, timeoutSeconds);
         }
 
         [UnitySkill("editor_play", "Enter play mode. Warning: any unsaved scene changes made during Play mode will be lost when exiting.",
@@ -26,7 +48,7 @@ namespace UnitySkills
         public static object EditorPlay()
         {
             if (EditorApplication.isPlaying)
-                return new { error = "Already in play mode" };
+                return new { error = "Already in play mode: call editor_stop first, or continue with the running session." };
 
             var job = AsyncJobService.CreateJob(
                 "playmode", "entering_play_mode", "Entering Play Mode.", false);
@@ -52,10 +74,10 @@ namespace UnitySkills
             MayEnterPlayMode = true, SupportsDryRun = false)]
         public static object EditorStop()
         {
-            if (!EditorApplication.isPlaying)
-                return new { error = "Not in play mode" };
+            if (!IsPlaying)
+                return new { error = "Not in play mode: nothing to stop. Call editor_play to enter Play Mode." };
 
-            EditorApplication.isPlaying = false;
+            SetPlaying(false);
             return new { success = true, mode = "stopped" };
         }
 
@@ -92,7 +114,7 @@ namespace UnitySkills
                 job != null && string.Equals(job.kind, PlaymodeStepJobKind, StringComparison.OrdinalIgnoreCase) &&
                 job.status != "completed" && job.status != "failed" && job.status != "cancelled");
             if (activeJob != null)
-                return new { error = $"Another frame-step job is already active: {activeJob.jobId} ({activeJob.currentStage ?? activeJob.status})." };
+                return new { error = $"Another frame-step job is already active: {activeJob.jobId} ({activeJob.currentStage ?? activeJob.status}). Poll job_status with that jobId and wait for it to finish before stepping again." };
 
             var clampedFrames = Mathf.Clamp(frames, 1, 100);
             var startFrame = Time.frameCount;
@@ -243,9 +265,9 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object EditorPlaymodeInspect(string name = null, int instanceId = 0, string path = null, string componentType = null)
+        public static object EditorPlaymodeInspect(string name = null, int instanceId = 0, string path = null, string componentType = null, string entityId = null)
         {
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             var t = go.transform;
@@ -280,9 +302,9 @@ namespace UnitySkills
             Tags = new[] { "select", "focus", "highlight" },
             Outputs = new[] { "selected" },
             RequiresInput = new[] { "gameObject" })]
-        public static object EditorSelect(string name = null, int instanceId = 0, string path = null)
+        public static object EditorSelect(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             Selection.activeGameObject = go;
@@ -337,10 +359,10 @@ namespace UnitySkills
             return new { success = true, message = "Redo performed" };
         }
 
-        [UnitySkill("editor_get_state", "Get current editor state",
+        [UnitySkill("editor_get_state", "Get current editor state, including domainReload timing (restartRecommended: reloads have slowed down and only restarting Unity resets them).",
             Category = SkillCategory.Editor, Operation = SkillOperation.Query,
             Tags = new[] { "state", "status", "info" },
-            Outputs = new[] { "isPlaying", "isPaused", "isCompiling", "unityVersion" },
+            Outputs = new[] { "isPlaying", "isPaused", "isCompiling", "unityVersion", "domainReload" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
         public static object EditorGetState()
@@ -352,11 +374,12 @@ namespace UnitySkills
                 isCompiling = EditorApplication.isCompiling,
                 timeSinceStartup = EditorApplication.timeSinceStartup,
                 unityVersion = Application.unityVersion,
-                platform = Application.platform.ToString()
+                platform = Application.platform.ToString(),
+                domainReload = DomainReloadStats.Current
             };
         }
 
-        [UnitySkill("editor_get_changes", "Read the persistent editor-change journal instead of parsing .unity YAML. Use after the user edited the project while the AI was away, after external file changes, or after asking the user to make manual Editor changes. Returns scene structure/property summaries and imported/deleted/moved asset paths newer than 'since'. Omit since (or pass 0) for retained history, then pass the returned cursor on the next call. types: all/scene/file/undo/lifecycle (comma-separated). source: all/editor/manual/rest.",
+        [UnitySkill("editor_get_changes", "Read the persistent editor-change journal instead of parsing .unity YAML. Use after the user edited the project while the AI was away, after external file changes, or after asking the user to make manual Editor changes. Returns scene structure/property summaries and imported/deleted/moved asset paths newer than 'since'. Omit since (or pass 0) for retained history, then pass the returned cursor on the next call. types: all/scene/file/undo/lifecycle (comma-separated). source: all/editor/manual/rest. dropped is true when since is older than the retained window (500 entries); rebuild context with scene_context or scene_diff.",
             Category = SkillCategory.Editor, Operation = SkillOperation.Query,
             Tags = new[] { "changes", "observe", "journal", "scene", "files", "cursor" },
             Outputs = new[] { "hasChanges", "cursor", "oldestSeq", "dropped", "truncated", "changes" },
@@ -383,7 +406,7 @@ namespace UnitySkills
         {
             var result = EditorApplication.ExecuteMenuItem(menuPath);
             if (!result)
-                return new { error = $"Menu item not found or failed: {menuPath}" };
+                return new { error = $"Menu item not found or failed: {menuPath}. Use the full menu path as shown in the Editor menu bar, e.g. 'File/Save'." };
 
             return new { success = true, executed = menuPath };
         }

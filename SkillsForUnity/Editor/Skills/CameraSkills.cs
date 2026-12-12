@@ -124,9 +124,9 @@ namespace UnitySkills
             Tags = new[] { "scene-view", "align", "look-at", "focus" },
             Outputs = new[] { "message" },
             RequiresInput = new[] { "gameObject" })]
-        public static object CameraAlignViewToObject(string name = null, int instanceId = 0, string path = null)
+        public static object CameraAlignViewToObject(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             if (SceneView.lastActiveSceneView != null)
@@ -161,43 +161,87 @@ namespace UnitySkills
             return new { error = "No active Scene View found" };
         }
 
-        [UnitySkill("camera_set_transform", "Set Scene View camera position/rotation manually.",
+        [UnitySkill("camera_set_transform", "Set the Scene View camera by pivot (the framed world point, not the eye position), rotation and size; instant=false animates. Returns the resulting pivot/rotation/size and, when instant, the eye position (cameraPosition).",
             Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
             Tags = new[] { "scene-view", "position", "rotation", "transform" },
-            Outputs = new[] { "message" })]
+            Outputs = new[] { "message", "pivot", "rotation", "size", "orthographic" })]
         public static object CameraSetTransform(
+            [SkillParam("Pivot: the world point framed (not the eye position); posX/posY/posZ.")]
             float posX, float posY, float posZ,
+            [SkillParam("rotX/rotY/rotZ: view direction as Euler angles in degrees.")]
             float rotX, float rotY, float rotZ,
+            [SkillParam("Scene View size (zoom): larger values frame more around the pivot.")]
             float size = 5f,
+            [SkillParam("true: applied immediately and read back; false: animated (pivot/rotation/size in the response are the requested targets).")]
             bool instant = true
         )
         {
-            if (SceneView.lastActiveSceneView != null)
+            var sv = SceneView.lastActiveSceneView;
+            if (sv == null)
+                return new { error = "No active Scene View found" };
+
+            var pivot = new Vector3(posX, posY, posZ);
+            var rotation = Quaternion.Euler(rotX, rotY, rotZ);
+
+            // 5-arg overload (bugs.md B12): the 3-arg one this used to call is an *animated* move,
+            // so instant=true never actually applied instantly and camera_get_info right after could
+            // read a mid-animation value.
+            sv.LookAt(pivot, rotation, size, sv.orthographic, instant);
+            sv.Repaint();
+
+            if (instant)
             {
-                var sceneView = SceneView.lastActiveSceneView;
-                var position = new Vector3(posX, posY, posZ);
-                var rotation = Quaternion.Euler(rotX, rotY, rotZ);
-                
-                sceneView.LookAt(position, rotation, size);
-                
-                return new { success = true, message = "Scene View camera updated" };
+                // Not camera.transform.position: that's a Camera component render artifact that only
+                // updates on the next repaint, not immediately after LookAt returns.
+                var eye = sv.pivot - sv.rotation * Vector3.forward * sv.cameraDistance;
+                return new
+                {
+                    success = true,
+                    message = "Scene View camera updated",
+                    pivot = new { x = sv.pivot.x, y = sv.pivot.y, z = sv.pivot.z },
+                    rotation = new { x = sv.rotation.eulerAngles.x, y = sv.rotation.eulerAngles.y, z = sv.rotation.eulerAngles.z },
+                    size = sv.size,
+                    orthographic = sv.orthographic,
+                    instant = true,
+                    cameraPosition = new { x = eye.x, y = eye.y, z = eye.z },
+                };
             }
-            return new { error = "No active Scene View found" };
+
+            var requestedRotation = rotation.eulerAngles;
+            return new
+            {
+                success = true,
+                message = "Scene View camera updated",
+                pivot = new { x = pivot.x, y = pivot.y, z = pivot.z },
+                rotation = new { x = requestedRotation.x, y = requestedRotation.y, z = requestedRotation.z },
+                size = Mathf.Abs(size),
+                orthographic = sv.orthographic,
+                instant = false,
+                animating = true,
+            };
         }
-        
-        [UnitySkill("camera_look_at", "Focus Scene View camera on a world-space point (x/y/z only, not object name).",
+
+        [UnitySkill("camera_look_at", "Focus Scene View camera on a world-space point (x/y/z only, not object name). Applied immediately; returns the resulting pivot/rotation/size.",
             Category = SkillCategory.Camera, Operation = SkillOperation.Execute,
             Tags = new[] { "scene-view", "look-at", "focus", "navigate" },
-            Outputs = new[] { "success" })]
+            Outputs = new[] { "success", "pivot", "rotation", "size" })]
         public static object CameraLookAt(float x, float y, float z)
         {
-             if (SceneView.lastActiveSceneView != null)
-            {
-                var sceneView = SceneView.lastActiveSceneView;
-                sceneView.LookAt(new Vector3(x, y, z), sceneView.rotation, sceneView.size);
-                return new { success = true };
-            }
-            return new { error = "No active Scene View found" };
+             var sv = SceneView.lastActiveSceneView;
+             if (sv == null)
+                return new { error = "No active Scene View found" };
+
+             // Same 5-arg fix as camera_set_transform, so an immediately-following read is consistent.
+             sv.LookAt(new Vector3(x, y, z), sv.rotation, sv.size, sv.orthographic, true);
+             sv.Repaint();
+
+             return new
+             {
+                success = true,
+                pivot = new { x = sv.pivot.x, y = sv.pivot.y, z = sv.pivot.z },
+                rotation = new { x = sv.rotation.eulerAngles.x, y = sv.rotation.eulerAngles.y, z = sv.rotation.eulerAngles.z },
+                size = sv.size,
+             };
         }
 
         [UnitySkill("camera_create", "Create a new Game Camera",
@@ -216,16 +260,16 @@ namespace UnitySkills
             return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go) };
         }
 
-        [UnitySkill("camera_get_properties", "Get Game Camera properties (supports name/instanceId/path)",
+        [UnitySkill("camera_get_properties", "Get Game Camera properties (supports name/entityId/instanceId/path)",
             Category = SkillCategory.Camera, Operation = SkillOperation.Query,
             Tags = new[] { "camera", "properties", "fov", "clip-plane" },
             Outputs = new[] { "name", "fieldOfView", "nearClipPlane", "farClipPlane", "orthographic", "orthographicSize", "depth", "cullingMask", "clearFlags", "backgroundColor", "rect" },
             RequiresInput = new[] { "gameObject" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object CameraGetProperties(string name = null, int instanceId = 0, string path = null)
+        public static object CameraGetProperties(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path);
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
             return new
             {
@@ -247,11 +291,16 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object CameraSetProperties(
             string name = null, int instanceId = 0, string path = null,
-            float? fieldOfView = null, float? nearClipPlane = null, float? farClipPlane = null,
-            float? depth = null, string clearFlags = null,
-            float? bgR = null, float? bgG = null, float? bgB = null, float? bgA = null)
+            [SkillParam("Vertical field of view in degrees; ignored by orthographic cameras.")]
+            float? fieldOfView = null,
+            float? nearClipPlane = null, float? farClipPlane = null,
+            float? depth = null,
+            [SkillParam("Skybox, SolidColor (or Color), Depth or Nothing (case-insensitive).")]
+            string clearFlags = null,
+            [SkillParam("bgR/bgG/bgB/bgA: background colour as 0-1 floats; omitted channels keep their value.")]
+            float? bgR = null, float? bgG = null, float? bgB = null, float? bgA = null, string entityId = null)
         {
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path);
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
 
             // All values must be parsed before touching the camera: otherwise an invalid
@@ -303,13 +352,14 @@ namespace UnitySkills
         [UnitySkill("camera_set_culling_mask", "Set Game Camera culling mask by layer names (comma-separated)",
             Category = SkillCategory.Camera, Operation = SkillOperation.Modify,
             Tags = new[] { "camera", "culling-mask", "layer", "visibility" },
-            Outputs = new[] { "cullingMask" },
+            Outputs = new[] { "cullingMask", "layers" },
+            RequiredParams = new[] { "layerNames" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object CameraSetCullingMask(string layerNames, string name = null, int instanceId = 0, string path = null)
+        public static object CameraSetCullingMask(string layerNames, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             if (Validate.Required(layerNames, "layerNames") is object layerNamesErr) return layerNamesErr;
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path);
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
 
             // All layer names must be resolved before touching the mask. For a name that isn't
@@ -322,26 +372,16 @@ namespace UnitySkills
                 var trimmed = ln.Trim();
                 var layer = LayerMask.NameToLayer(trimmed);
                 if (layer < 0)
-                    return SkillParamUtil.InvalidValueError(trimmed, "layerNames", GetDefinedLayerNames());
+                    return SkillParamUtil.InvalidValueError(trimmed, "layerNames", SkillsCommon.DefinedLayerNames());
                 mask |= 1 << layer;
             }
 
             WorkflowManager.SnapshotObject(cam);
             Undo.RecordObject(cam, "Set Culling Mask");
             cam.cullingMask = mask;
-            return new { success = true, cullingMask = mask };
-        }
 
-        /// <summary>All layer names currently defined in the Tags &amp; Layers window (built-in + user-defined).</summary>
-        private static string[] GetDefinedLayerNames()
-        {
-            var names = new List<string>();
-            for (int i = 0; i < 32; i++)
-            {
-                var n = LayerMask.LayerToName(i);
-                if (!string.IsNullOrEmpty(n)) names.Add(n);
-            }
-            return names.ToArray();
+            var layers = SkillsCommon.DefinedLayerNames().Where(n => (cam.cullingMask & (1 << LayerMask.NameToLayer(n))) != 0).ToArray();
+            return new { success = true, cullingMask = cam.cullingMask, layers };
         }
 
         [UnitySkill("camera_screenshot", "Capture a screenshot from a Game Camera to file. Set returnImage=true to also get the PNG as base64 in the response, for clients without filesystem access (e.g. remote/MCP).",
@@ -350,9 +390,9 @@ namespace UnitySkills
             Outputs = new[] { "path", "width", "height", "imageBase64", "imageWidth", "imageHeight", "imageBytes" },
             RequiresInput = new[] { "gameObject" },
             MutatesAssets = true)]
-        public static object CameraScreenshot(string savePath = "Assets/screenshot.png", int width = 1920, int height = 1080, string name = null, int instanceId = 0, string path = null, bool returnImage = false, int maxDimension = 1280)
+        public static object CameraScreenshot(string savePath = "Assets/screenshot.png", int width = 1920, int height = 1080, string name = null, int instanceId = 0, string path = null, bool returnImage = false, int maxDimension = 1280, string entityId = null)
         {
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path);
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
             if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
             if (!savePath.EndsWith(".png")) savePath += ".png";
@@ -546,9 +586,9 @@ namespace UnitySkills
             Outputs = new[] { "orthographic", "orthographicSize" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object CameraSetOrthographic(bool orthographic, float? orthographicSize = null, string name = null, int instanceId = 0, string path = null)
+        public static object CameraSetOrthographic(bool orthographic, float? orthographicSize = null, string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path);
+            var (cam, err) = GameObjectFinder.FindComponentOrError<Camera>(name, instanceId, path, entityId: entityId);
             if (err != null) return err;
             WorkflowManager.SnapshotObject(cam);
             Undo.RecordObject(cam, "Set Orthographic");

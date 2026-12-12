@@ -1,7 +1,8 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEditor.PackageManager.Requests;
+using UnitySkills.Internal;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +19,6 @@ namespace UnitySkills
     public static class PackageManagerHelper
     {
         private const string PrefKeyAutoInstallPackagesOnStartup = "UnitySkills_AutoInstallPackagesOnStartup";
-        private const string SessionKeyTestableChecked = "UnitySkills.PackageManagerHelper.TestableChecked";
         private const string SessionKeyAutoInstallAttempted = "UnitySkills.PackageManagerHelper.AutoInstallAttempted";
         public const string CinemachinePackageId = "com.unity.cinemachine";
         public const string SplinesPackageId = "com.unity.splines";
@@ -46,17 +46,19 @@ namespace UnitySkills
             _isRefreshing;
         public static string CurrentOperation => _currentOperation;
         public static string CurrentPackageId => _currentPackageId;
+        /// <summary>Per project (<see cref="ProjectPrefs"/>); off by default.</summary>
         public static bool AutoInstallPackagesOnStartup
         {
-            get => EditorPrefs.GetBool(PrefKeyAutoInstallPackagesOnStartup, false);
-            set => EditorPrefs.SetBool(PrefKeyAutoInstallPackagesOnStartup, value);
+            get => ProjectPrefs.GetBool(PrefKeyAutoInstallPackagesOnStartup, false);
+            set => ProjectPrefs.SetBool(PrefKeyAutoInstallPackagesOnStartup, value);
         }
 
         static PackageManagerHelper()
         {
+            if (ImportWorkerGate.IsWorkerProcess) return;
+
             try
             {
-                EnsureTestable();
                 EditorApplication.delayCall += InitializePackageList;
             }
             catch (Exception ex)
@@ -166,6 +168,43 @@ namespace UnitySkills
             if (_installedPackages != null && _installedPackages.TryGetValue(packageId, out var info))
                 return info.version;
             return ResolveDirectly(packageId)?.version;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="version"/> lies in [<paramref name="minInclusive"/>, <paramref name="maxExclusive"/>), ordered like an asmdef
+        /// versionDefine: a prerelease sorts before its release ("3.0.4-beta" &lt; "3.0.4"). Unparsable input is outside every range.
+        /// </summary>
+        public static bool IsVersionInRange(string version, string minInclusive, string maxExclusive)
+        {
+            if (!TryParseSemver(version, out var v, out var vPre) ||
+                !TryParseSemver(minInclusive, out var min, out var minPre) ||
+                !TryParseSemver(maxExclusive, out var max, out var maxPre))
+                return false;
+            return CompareSemver(v, vPre, min, minPre) >= 0 && CompareSemver(v, vPre, max, maxPre) < 0;
+        }
+
+        private static bool TryParseSemver(string text, out Version core, out bool prerelease)
+        {
+            core = null;
+            prerelease = false;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var trimmed = text.Trim();
+            int cut = trimmed.IndexOfAny(new[] { '-', '+' });
+            prerelease = cut >= 0 && trimmed[cut] == '-';
+            var numbers = (cut >= 0 ? trimmed.Substring(0, cut) : trimmed).Split('.');
+            if (numbers.Length < 2 || numbers.Length > 3) return false;
+            var parts = new int[3];
+            for (int i = 0; i < numbers.Length; i++)
+                if (!int.TryParse(numbers[i], out parts[i]) || parts[i] < 0) return false;
+            core = new Version(parts[0], parts[1], parts[2]);
+            return true;
+        }
+
+        private static int CompareSemver(Version a, bool aPre, Version b, bool bPre)
+        {
+            int byCore = a.CompareTo(b);
+            if (byCore != 0) return byCore;
+            return aPre == bPre ? 0 : (aPre ? -1 : 1);
         }
 
         /// <summary>
@@ -353,22 +392,36 @@ namespace UnitySkills
         /// <summary>
         /// Classifies a raw dependency spec from the manifest. Pure function so the mapping is
         /// testable without touching the file system: null/blank spec (embedded package) and
-        /// non-git specs (file:, local path) => Local; git URL with "#beta" => Beta; any other
-        /// git URL => Stable.
+        /// directory-based file: specs => Local; http(s) git URL with "#beta" => Beta; any other
+        /// http(s) git URL => Stable; tarballs (.tgz/.tar.gz), non-http git URLs (ssh/git), and
+        /// registry semvers => Unsupported.
         /// </summary>
         internal static SelfInstallKind ClassifySpec(string spec)
         {
             if (string.IsNullOrWhiteSpace(spec))
                 return SelfInstallKind.Local;
 
-            if (!spec.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                return SelfInstallKind.Local;
+            var trimmed = spec.Trim();
+            if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                var hashIndex = trimmed.IndexOf('#');
+                var fragment = hashIndex >= 0 ? trimmed.Substring(hashIndex + 1).Trim() : string.Empty;
+                return string.Equals(fragment, "beta", StringComparison.OrdinalIgnoreCase)
+                    ? SelfInstallKind.Beta
+                    : SelfInstallKind.Stable;
+            }
 
-            var hashIndex = spec.IndexOf('#');
-            var fragment = hashIndex >= 0 ? spec.Substring(hashIndex + 1).Trim() : string.Empty;
-            return string.Equals(fragment, "beta", StringComparison.OrdinalIgnoreCase)
-                ? SelfInstallKind.Beta
-                : SelfInstallKind.Stable;
+            if (trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (trimmed.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+                    return SelfInstallKind.Unsupported;
+
+                return SelfInstallKind.Local;
+            }
+
+            return SelfInstallKind.Unsupported;
         }
 
         /// <summary>
@@ -382,7 +435,7 @@ namespace UnitySkills
         {
             try
             {
-                var manifestPath = Path.Combine(Application.dataPath, "..", "Packages", "manifest.json");
+                var manifestPath = GetManifestPath();
                 if (!File.Exists(manifestPath)) return SelfInstallKind.Unsupported;
 
                 var json = JObject.Parse(File.ReadAllText(manifestPath));
@@ -454,38 +507,130 @@ namespace UnitySkills
             InstallPackage(SelfGitUrl + fragment, null, callback);
         }
 
-        private static void EnsureTestable()
+        private static string GetManifestPath() => Path.Combine(Application.dataPath, "..", "Packages", "manifest.json");
+
+        /// <summary>
+        /// Whether this package is listed in <c>Packages/manifest.json</c> <c>testables</c>.
+        /// </summary>
+        public static bool ExposeTestsInTestRunner
         {
-            if (SessionState.GetBool(SessionKeyTestableChecked, false))
-                return;
+            get => IsExposedInTestRunner();
+            set => SetExposeTestsInTestRunner(value);
+        }
 
-            SessionState.SetBool(SessionKeyTestableChecked, true);
+        public static bool IsExposedInTestRunner() => IsPackageInManifestTestables(GetManifestPath());
 
-            var manifestPath = Path.Combine(Application.dataPath, "..", "Packages", "manifest.json");
-            if (!File.Exists(manifestPath)) return;
+        public static bool SetExposeTestsInTestRunner(bool enabled, bool resolvePackages = true)
+        {
+            if (!TrySetPackageInManifestTestables(GetManifestPath(), enabled, out var changed, out var error) || error != null)
+            {
+                SkillsLogger.LogWarning(error ?? "Failed to update Packages/manifest.json testables.");
+                return false;
+            }
+
+            if (changed && resolvePackages)
+            {
+                SkillsLogger.Log(enabled
+                    ? $"Added {PackageName} to Packages/manifest.json testables for Test Runner visibility."
+                    : $"Removed {PackageName} from Packages/manifest.json testables.");
+                Client.Resolve();
+            }
+
+            return true;
+        }
+
+        internal static bool IsPackageInManifestTestables(string manifestPath)
+        {
+            if (string.IsNullOrEmpty(manifestPath) || !File.Exists(manifestPath))
+                return false;
+
+            try
+            {
+                var json = JObject.Parse(File.ReadAllText(manifestPath));
+                return ContainsPackageName(json["testables"] as JArray);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static bool TrySetPackageInManifestTestables(string manifestPath, bool enabled, out bool changed, out string error)
+        {
+            changed = false;
+            error = null;
+
+            if (string.IsNullOrEmpty(manifestPath) || !File.Exists(manifestPath))
+            {
+                error = $"Manifest file not found: {manifestPath}";
+                return false;
+            }
 
             try
             {
                 var json = JObject.Parse(File.ReadAllText(manifestPath));
                 var testables = json["testables"] as JArray;
 
-                if (testables != null && testables.Any(t => t.Value<string>() == PackageName))
-                    return;
-
-                if (testables == null)
+                if (enabled)
                 {
-                    testables = new JArray();
-                    json["testables"] = testables;
+                    if (testables == null)
+                    {
+                        if (json["testables"] != null && json["testables"].Type != JTokenType.Null)
+                        {
+                            error = "Invalid 'testables' field in manifest.json: expected a JSON array.";
+                            return false;
+                        }
+
+                        testables = new JArray();
+                        json["testables"] = testables;
+                    }
+
+                    if (!ContainsPackageName(testables))
+                    {
+                        testables.Add(PackageName);
+                        changed = true;
+                    }
+                }
+                else if (testables != null)
+                {
+                    for (int i = testables.Count - 1; i >= 0; i--)
+                    {
+                        if (testables[i].Type == JTokenType.String &&
+                            string.Equals(testables[i].Value<string>(), PackageName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            testables.RemoveAt(i);
+                            changed = true;
+                        }
+                    }
+
+                    // Remove empty testables property so the project manifest stays clean.
+                    if (changed && testables.Count == 0)
+                        json.Remove("testables");
                 }
 
-                testables.Add(PackageName);
-                File.WriteAllText(manifestPath, json.ToString(Newtonsoft.Json.Formatting.Indented));
-                SkillsLogger.Log("Added package to manifest.json testables for Test Runner visibility.");
+                if (changed)
+                    File.WriteAllText(manifestPath, json.ToString(Newtonsoft.Json.Formatting.Indented) + "\n");
+
+                return true;
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-                Debug.LogWarning($"[UnitySkills] Failed to update manifest.json testables: {ex.Message}");
+                changed = false;
+                error = $"Failed to update manifest.json testables: {ex.Message}";
+                return false;
             }
+        }
+
+        private static bool ContainsPackageName(JArray testables)
+        {
+            if (testables == null) return false;
+            foreach (var token in testables)
+            {
+                if (token.Type == JTokenType.String &&
+                    string.Equals(token.Value<string>(), PackageName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         private static int _autoInstallRetryCount = 0;

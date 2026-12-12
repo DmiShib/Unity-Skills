@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -8,6 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnitySkills.Internal;
 
 namespace UnitySkills
 {
@@ -16,6 +18,7 @@ namespace UnitySkills
     {
         private const int TestStartTimeoutSeconds = 90;
         private const int MaxConcurrentActiveTestJobs = 1;
+        internal const string SelfTestAssemblyPrefix = "UnitySkills.Tests.";
 
         private sealed class TestRuntimeContext
         {
@@ -51,16 +54,26 @@ namespace UnitySkills
         /// </summary>
         private static readonly HashSet<string> EngineDrivenJobKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "compile", "package", "test", "playmode", "play_capture", "build_player", "playmode_step"
+            "compile", "package", "test", "playmode", "play_capture", "build_player", "playmode_step", "component_invoke", "run_scenario"
         };
 
         /// <summary>Hard cap on the <see cref="Wait"/> blocking loop; callers needing to wait longer must switch to polling.</summary>
         internal const int MaxWaitTimeoutMs = 2000;
 
+        private const int RefreshCompileGraceSeconds = 5;
+        private const int MaxRefreshScriptPaths = 20;
+
+        internal static bool? PlayModeOverrideForTests;
+
         static AsyncJobService()
         {
             try
             {
+                // An asset import worker loads this assembly too, but the job table belongs to the main editor: a
+                // worker that resumed jobs would drive them a second time and save its stale copy over batch_state.json.
+                if (ImportWorkerGate.IsWorkerProcess)
+                    return;
+
                 BatchPersistence.EnsureLoaded();
                 RecoverTestCallbacksAfterReload();
                 EditorApplication.update += ProcessJobs;
@@ -74,7 +87,7 @@ namespace UnitySkills
         private static void RecoverTestCallbacksAfterReload()
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            foreach (var job in BatchPersistence.ListJobs(100))
+            foreach (var job in BatchPersistence.ListJobs(int.MaxValue))
             {
                 if (job == null ||
                     !string.Equals(job.kind, "test", StringComparison.OrdinalIgnoreCase) ||
@@ -158,7 +171,7 @@ namespace UnitySkills
             string targetPath,
             bool checkCompile,
             int diagnosticLimit,
-            bool supportsDiagnostics = true)
+            bool supportsDiagnostics = true, long requestStartedUtcTicks = 0, int compilationStartsBefore = -1)
         {
             var metadata = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
             {
@@ -166,7 +179,11 @@ namespace UnitySkills
                 ["scriptPath"] = targetPath ?? string.Empty,
                 ["checkCompile"] = checkCompile,
                 ["diagnosticLimit"] = diagnosticLimit,
-                ["supportsDiagnostics"] = supportsDiagnostics
+                ["supportsDiagnostics"] = supportsDiagnostics,
+                ["diagnosticsScope"] = "project",
+                ["scriptPaths"] = new[] { targetPath ?? string.Empty },
+                ["refreshStartedUtcTicks"] = requestStartedUtcTicks > 0 ? requestStartedUtcTicks : DateTime.UtcNow.Ticks,
+                ["expectedCycleId"] = (compilationStartsBefore >= 0 ? compilationStartsBefore : CompilationResultService.CompilationStartCount) + 1
             };
 
             var job = CreateJob(
@@ -183,6 +200,49 @@ namespace UnitySkills
 
             job.status = ServerAvailabilityHelper.IsCompilationInProgress() ? "waiting_domain_reload" : "running";
             job.progress = ServerAvailabilityHelper.IsCompilationInProgress() ? 35 : 10;
+            job.progressStage = job.currentStage;
+            job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            BatchPersistence.UpsertJob(job);
+            return job;
+        }
+
+        /// <summary>
+        /// The compile job asset_refresh returns when its refresh starts a script compilation. It settles on the first
+        /// compilation that finishes after <paramref name="refreshStartedUtcTicks"/> (failed on errors, which are
+        /// project-wide), or completes with compiled:false when none follows within the grace period.
+        /// </summary>
+        internal static BatchJobRecord StartRefreshCompileJob(IEnumerable<string> scriptPaths, long refreshStartedUtcTicks, int diagnosticLimit = 20, int compilationStartsBefore = -1,
+            string operation = "asset_refresh", bool requireCompilation = false)
+        {
+            var metadata = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["operation"] = operation,
+                ["scriptPath"] = string.Empty,
+                ["scriptPaths"] = (scriptPaths ?? Enumerable.Empty<string>()).Take(MaxRefreshScriptPaths).ToArray(),
+                ["diagnosticsScope"] = "project",
+                ["checkCompile"] = true,
+                ["supportsDiagnostics"] = true,
+                ["diagnosticLimit"] = diagnosticLimit,
+                ["compileGraceSeconds"] = RefreshCompileGraceSeconds,
+                ["refreshStartedUtcTicks"] = refreshStartedUtcTicks,
+                ["expectedCycleId"] = (compilationStartsBefore >= 0 ? compilationStartsBefore : CompilationResultService.CompilationStartCount) + 1,
+                ["requireCompilation"] = requireCompilation
+            };
+
+            bool compiling = ServerAvailabilityHelper.IsCompilationInProgress();
+            var job = CreateJob(
+                "compile",
+                compiling ? "waiting_domain_reload" : "refresh_applied",
+                "Asset refresh accepted; waiting for the script compilation it started.",
+                canCancel: false,
+                metadata: metadata,
+                resultData: new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["operation"] = operation
+                });
+
+            job.status = compiling ? "waiting_domain_reload" : "running";
+            job.progress = compiling ? 35 : 10;
             job.progressStage = job.currentStage;
             job.updatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             BatchPersistence.UpsertJob(job);
@@ -224,7 +284,225 @@ namespace UnitySkills
             return job;
         }
 
+        internal static bool IsSelfTestAssemblyName(string assemblyName)
+        {
+            if (string.IsNullOrWhiteSpace(assemblyName))
+                return false;
+
+            var trimmed = StripDllExtension(assemblyName.Trim());
+            if (string.IsNullOrWhiteSpace(trimmed))
+                return false;
+
+            return string.Equals(trimmed, "UnitySkills.Tests", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith(SelfTestAssemblyPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string[] NormalizeAssemblyNames(string[] assemblyNames)
+        {
+            if (assemblyNames == null || assemblyNames.Length == 0)
+                return null;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var normalized = new List<string>(assemblyNames.Length);
+            foreach (var raw in assemblyNames)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+
+                var candidate = StripDllExtension(raw.Trim()).Trim();
+                if (string.IsNullOrWhiteSpace(candidate))
+                    continue;
+
+                if (seen.Add(candidate))
+                    normalized.Add(candidate);
+            }
+
+            return normalized.Count > 0 ? normalized.ToArray() : null;
+        }
+
+        internal static string[] NormalizeCategoryNames(string[] categoryNames)
+        {
+            if (categoryNames == null || categoryNames.Length == 0)
+                return null;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var normalized = new List<string>(categoryNames.Length);
+            foreach (var raw in categoryNames)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+
+                var candidate = raw.Trim();
+                if (seen.Add(candidate))
+                    normalized.Add(candidate);
+            }
+
+            return normalized.Count > 0 ? normalized.ToArray() : null;
+        }
+
+        private static readonly string[] MethodTestAttributeFullNames =
+        {
+            "NUnit.Framework.TestAttribute",
+            "NUnit.Framework.TestCaseAttribute",
+            "NUnit.Framework.TestCaseSourceAttribute",
+            "NUnit.Framework.TheoryAttribute",
+            "UnityEngine.TestTools.UnityTestAttribute"
+        };
+
+        private const string TypeTestAttributeFullName = "NUnit.Framework.TestFixtureAttribute";
+
+        internal static string[] DiscoverTestAssembliesForMode(TestMode mode)
+        {
+            var wantEditor = mode == TestMode.EditMode;
+            var assemblies = UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor);
+            if (assemblies == null || assemblies.Length == 0)
+                return Array.Empty<string>();
+
+            var modeAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var asm in assemblies)
+            {
+                if (asm == null || string.IsNullOrWhiteSpace(asm.name))
+                    continue;
+
+                var isEditor = (asm.flags & UnityEditor.Compilation.AssemblyFlags.EditorAssembly) != 0;
+                if (isEditor == wantEditor)
+                    modeAssemblies.Add(asm.name);
+            }
+
+            if (modeAssemblies.Count == 0)
+                return Array.Empty<string>();
+
+            // Checking only nunit.framework.dll or TestRunner references pulls in non-test assemblies
+            // with autoReferenced: true (e.g. UnitySkills.Editor, Unity.Timeline.Editor), so filter via TypeCache.
+            var assembliesWithTests = CollectAssembliesWithTests();
+            if (assembliesWithTests.Count == 0)
+                return Array.Empty<string>();
+
+            var discovered = new List<string>();
+            foreach (var name in modeAssemblies)
+            {
+                if (assembliesWithTests.Contains(name))
+                    discovered.Add(name);
+            }
+
+            return discovered.ToArray();
+        }
+
+        private static HashSet<string> CollectAssembliesWithTests()
+        {
+            var assembliesWithTests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies();
+            if (loadedAssemblies == null || loadedAssemblies.Length == 0)
+                return assembliesWithTests;
+
+            foreach (var fullName in MethodTestAttributeFullNames)
+            {
+                var attrType = FindLoadedType(loadedAssemblies, fullName);
+                if (attrType == null)
+                    continue;
+
+                foreach (var method in TypeCache.GetMethodsWithAttribute(attrType))
+                {
+                    var asmName = method?.DeclaringType?.Assembly?.GetName()?.Name;
+                    if (!string.IsNullOrWhiteSpace(asmName))
+                        assembliesWithTests.Add(asmName);
+                }
+            }
+
+            var fixtureAttrType = FindLoadedType(loadedAssemblies, TypeTestAttributeFullName);
+            if (fixtureAttrType != null)
+            {
+                foreach (var type in TypeCache.GetTypesWithAttribute(fixtureAttrType))
+                {
+                    var asmName = type?.Assembly?.GetName()?.Name;
+                    if (!string.IsNullOrWhiteSpace(asmName))
+                        assembliesWithTests.Add(asmName);
+                }
+            }
+
+            return assembliesWithTests;
+        }
+
+        private static Type FindLoadedType(System.Reflection.Assembly[] loadedAssemblies, string fullName)
+        {
+            foreach (var asm in loadedAssemblies)
+            {
+                if (asm == null)
+                    continue;
+
+                var type = asm.GetType(fullName, throwOnError: false);
+                if (type != null)
+                    return type;
+            }
+
+            return null;
+        }
+
+        internal static bool ResolveEffectiveAssemblyNames(
+            TestMode mode,
+            string[] requestedAssemblyNames,
+            bool excludeSelfTests,
+            Func<TestMode, string[]> testAssemblyProvider,
+            out string[] effectiveAssemblyNames,
+            out string error)
+        {
+            error = null;
+            var normalizedRequested = NormalizeAssemblyNames(requestedAssemblyNames);
+            if (normalizedRequested != null && normalizedRequested.Length > 0)
+            {
+                effectiveAssemblyNames = normalizedRequested;
+                return true;
+            }
+
+            if (!excludeSelfTests)
+            {
+                effectiveAssemblyNames = null;
+                return true;
+            }
+
+            var loaded = (testAssemblyProvider ?? DiscoverTestAssembliesForMode)(mode) ?? Array.Empty<string>();
+            if (!loaded.Any(IsSelfTestAssemblyName))
+            {
+                effectiveAssemblyNames = null;
+                return true;
+            }
+
+            var hostAssemblies = loaded
+                .Where(name => !string.IsNullOrWhiteSpace(name) && !IsSelfTestAssemblyName(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (hostAssemblies.Length > 0)
+            {
+                effectiveAssemblyNames = hostAssemblies;
+                return true;
+            }
+
+            effectiveAssemblyNames = null;
+            error = $"Only UnitySkills self-test assemblies are loaded for {mode} and excludeSelfTests=true excluded them. Add host tests, pass excludeSelfTests=false, or specify assemblyNames explicitly.";
+            return false;
+        }
+
+        private static string StripDllExtension(string assemblyName)
+        {
+            return assemblyName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? assemblyName.Substring(0, assemblyName.Length - 4)
+                : assemblyName;
+        }
+
         internal static bool TryStartTestJob(string testMode, string filter, out BatchJobRecord job, out string error)
+        {
+            return TryStartTestJob(testMode, filter, null, null, false, out job, out error);
+        }
+
+        internal static bool TryStartTestJob(
+            string testMode,
+            string filter,
+            string[] assemblyNames,
+            string[] categoryNames,
+            bool excludeSelfTests,
+            out BatchJobRecord job,
+            out string error)
         {
             job = null;
             error = null;
@@ -246,10 +524,24 @@ namespace UnitySkills
                 return false;
             }
 
+            var mode = string.Equals(testMode, "PlayMode", StringComparison.OrdinalIgnoreCase)
+                ? TestMode.PlayMode
+                : TestMode.EditMode;
+            var normalizedCategories = NormalizeCategoryNames(categoryNames);
+
+            if (!ResolveEffectiveAssemblyNames(mode, assemblyNames, excludeSelfTests, null, out var effectiveAssemblies, out error))
+                return false;
+
+            var recordedAssemblies = effectiveAssemblies ?? Array.Empty<string>();
+            var recordedCategories = normalizedCategories ?? Array.Empty<string>();
+
             var metadata = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
             {
                 ["testMode"] = testMode ?? "EditMode",
-                ["filter"] = filter ?? string.Empty
+                ["filter"] = filter ?? string.Empty,
+                ["assemblyNames"] = recordedAssemblies,
+                ["categoryNames"] = recordedCategories,
+                ["excludeSelfTests"] = excludeSelfTests
             };
 
             job = CreateJob(
@@ -262,6 +554,9 @@ namespace UnitySkills
                 {
                     ["testMode"] = testMode ?? "EditMode",
                     ["filter"] = filter ?? string.Empty,
+                    ["assemblyNames"] = recordedAssemblies,
+                    ["categoryNames"] = recordedCategories,
+                    ["excludeSelfTests"] = excludeSelfTests,
                     ["totalTests"] = 0,
                     ["passedTests"] = 0,
                     ["failedTests"] = 0,
@@ -272,14 +567,11 @@ namespace UnitySkills
                     ["failedTestDetails"] = new List<object>()
                 });
 
-            var mode = string.Equals(testMode, "PlayMode", StringComparison.OrdinalIgnoreCase)
-                ? TestMode.PlayMode
-                : TestMode.EditMode;
             var api = ScriptableObject.CreateInstance<TestRunnerApi>();
             var callbacks = new TestCallbacks(job.jobId);
             api.RegisterCallbacks(callbacks);
 
-            var filterObj = BuildTestFilter(testMode, filter, mode, job);
+            var filterObj = BuildTestFilter(testMode, filter, mode, effectiveAssemblies, normalizedCategories, job);
 
             TestRuntimeJobs[job.jobId] = new TestRuntimeContext
             {
@@ -349,9 +641,20 @@ namespace UnitySkills
             return false;
         }
 
-        private static Filter BuildTestFilter(string testMode, string filter, TestMode mode, BatchJobRecord jobForWarnings = null)
+        internal static Filter BuildTestFilter(
+            string testMode,
+            string filter,
+            TestMode mode,
+            string[] assemblyNames = null,
+            string[] categoryNames = null,
+            BatchJobRecord jobForWarnings = null)
         {
             var filterObj = new Filter { testMode = mode };
+            if (assemblyNames != null && assemblyNames.Length > 0)
+                filterObj.assemblyNames = assemblyNames;
+            if (categoryNames != null && categoryNames.Length > 0)
+                filterObj.categoryNames = categoryNames;
+
             if (string.IsNullOrEmpty(filter))
                 return filterObj;
 
@@ -389,6 +692,21 @@ namespace UnitySkills
         internal static BatchJobRecord[] List(int limit)
         {
             return BatchPersistence.ListJobs(limit);
+        }
+
+        /// <summary>
+        /// The long-poll URL for a job: GET it and the server answers once the job reaches a
+        /// terminal state, with the job's resultData. A domain reload drops the connection; retry
+        /// the same URL. It is pinned to this Editor (expectInstance): sent to another Editor, e.g.
+        /// after a port change, it answers 409 INSTANCE_MISMATCH naming the right port.
+        /// </summary>
+        internal static string BuildWaitUrl(string jobId)
+        {
+            var url = $"/jobs/{jobId}?wait=90";
+            var instanceId = RegistryService.InstanceId;
+            return string.IsNullOrEmpty(instanceId)
+                ? url
+                : $"{url}&{SkillsHttpServer.ExpectInstanceQueryKey}={Uri.EscapeDataString(instanceId)}";
         }
 
         /// <summary>
@@ -492,6 +810,9 @@ namespace UnitySkills
             }
 
             PlayCaptureService.NotifyCancelled(job);
+            ComponentInvocationService.NotifyCancelled(job);
+            RuntimeScenarioService.NotifyCancelled(job);
+            ParticleSkills.NotifySimulateJobCancelled(job);
 
             job.status = "cancelled";
             job.currentStage = "cancelled";
@@ -658,7 +979,7 @@ namespace UnitySkills
 
         private static void ProcessJobs(string onlyJobId)
         {
-            foreach (var job in BatchPersistence.ListJobs(100))
+            foreach (var job in BatchPersistence.ListJobs(int.MaxValue))
             {
                 if (job == null || job.preview != null || IsTerminal(job.status))
                     continue;
@@ -669,6 +990,12 @@ namespace UnitySkills
 
                 switch (job.kind)
                 {
+                    case "component_invoke":
+                        ComponentInvocationService.Process(job);
+                        break;
+                    case "run_scenario":
+                        RuntimeScenarioService.Process(job);
+                        break;
                     case "compile":
                         ProcessCompileJob(job);
                         break;
@@ -690,6 +1017,9 @@ namespace UnitySkills
                     case "play_capture":
                         PlayCaptureService.Process(job);
                         break;
+                    case ParticleSkills.SimulateJobKind:
+                        ParticleSkills.ProcessSimulateJob(job);
+                        break;
                 }
             }
         }
@@ -706,6 +1036,12 @@ namespace UnitySkills
             if (now - job.startedAt < 1)
             {
                 Transition(job, "running", "stabilizing", 20, "Waiting briefly for post-mutation compilation signals.", "compile_stabilizing");
+                return;
+            }
+
+            if (string.Equals(GetMetadataString(job, "diagnosticsScope"), "project", StringComparison.OrdinalIgnoreCase))
+            {
+                ProcessProjectCompileJob(job, now);
                 return;
             }
 
@@ -735,6 +1071,119 @@ namespace UnitySkills
 
             CompleteJob(job.jobId, $"Script operation '{operation}' completed.", resultData);
         }
+
+        private static void ProcessProjectCompileJob(BatchJobRecord job, long now)
+        {
+            var operation = GetMetadataString(job, "operation", "asset_refresh");
+            var scriptPaths = GetMetadataStringArray(job, "scriptPaths");
+            var graceSeconds = GetMetadataInt(job, "compileGraceSeconds", RefreshCompileGraceSeconds);
+            int expectedCycle = GetMetadataInt(job, "expectedCycleId", -1);
+            var outcome = CompilationResultService.GetOutcomeForRequest(expectedCycle,
+                GetMetadataLong(job, "refreshStartedUtcTicks", 0));
+            if (outcome != null)
+            {
+                // A successful assembly compilation is usable only after a subsequent domain load.
+                // Waiting longer cannot prove a reload; retain the truthful pending phase until it occurs.
+                if (!outcome.HasErrors && outcome.AssemblyCount > 0 &&
+                    CompilationResultService.DomainLoadedUtcTicks < outcome.FinishedAtUtcTicks)
+                {
+                    Transition(job, "waiting_domain_reload", "reload_pending", 80,
+                        "Compilation succeeded; waiting for proof that Unity loaded the new script domain.", "compile_reload_wait");
+                    return;
+                }
+
+                Transition(job, "running", "verifying", 90, "Collecting compilation diagnostics.", "compile_verifying");
+                var resultData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["operation"] = operation,
+                    ["compilation"] = BuildProjectCompilation(scriptPaths, outcome, GetMetadataInt(job, "diagnosticLimit", 20))
+                };
+                if (outcome.AssemblyCount == 0 && GetMetadataBool(job, "requireCompilation", false))
+                    FailJob(job.jobId, "Unity finished the requested cycle without compiling any assembly.", "no_compilation", resultData);
+                else if (outcome.HasErrors)
+                    FailJob(job.jobId, "Script compilation completed with errors.", "failed_compile", resultData);
+                else
+                    CompleteJob(job.jobId, $"Script compilation after '{operation}' completed.", resultData);
+                return;
+            }
+
+            // Depending on "Script Changes While Playing", Unity defers compilation until Play Mode exits, so the grace
+            // period only starts counting once it has.
+            if (IsPlayModeActive())
+            {
+                job.metadata["graceAnchor"] = now;
+                Transition(job, "waiting_domain_reload", "waiting_play_mode_exit", 30, "Unity may defer script compilation until Play Mode exits.", "compile_play_mode_wait");
+                return;
+            }
+
+            if (now - Math.Max(job.startedAt, GetMetadataLong(job, "graceAnchor", 0)) < graceSeconds)
+            {
+                Transition(job, "running", "stabilizing", 20, "Waiting for the refresh to start a script compilation.", "compile_stabilizing");
+                return;
+            }
+
+            var noCompileResult = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["operation"] = operation,
+                ["compilation"] = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["scope"] = "project",
+                    ["compiled"] = false,
+                    ["success"] = false,
+                    ["domainLoaded"] = false,
+                    ["expectedCycleId"] = expectedCycle,
+                    ["scriptPaths"] = scriptPaths,
+                    ["isCompiling"] = false,
+                    ["hasErrors"] = false,
+                    ["errorCount"] = 0,
+                    ["errors"] = Array.Empty<object>(),
+                    ["nextAction"] = "No script compilation ran after the refresh, so the loaded scripts are unchanged. If you edited a script, check it is saved under Assets/ (or a local package), then call asset_refresh again."
+                }
+            };
+            if (GetMetadataBool(job, "requireCompilation", false))
+                FailJob(job.jobId, "No script compilation was observed for the requested cycle.", "no_compilation", noCompileResult);
+            else
+                CompleteJob(job.jobId, $"'{operation}' completed; no script compilation ran.", noCompileResult);
+        }
+
+        private static Dictionary<string, object> BuildProjectCompilation(string[] scriptPaths, CompilationResultService.CompilationOutcome outcome, int diagnosticLimit)
+        {
+            var errors = outcome.Errors
+                .Take(Math.Max(1, diagnosticLimit))
+                .Select(error => new
+                {
+                    type = "Error",
+                    message = error.Message != null && error.Message.Length > 500 ? error.Message.Substring(0, 500) + "..." : error.Message,
+                    file = error.File?.Replace('\\', '/'),
+                    line = error.Line
+                })
+                .ToArray();
+
+            return new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["scope"] = "project",
+                ["compiled"] = outcome.AssemblyCount > 0,
+                ["cycleId"] = outcome.CycleId,
+                ["startedAtUtcTicks"] = outcome.StartedAtUtcTicks,
+                ["assemblyCount"] = outcome.AssemblyCount,
+                ["success"] = !outcome.HasErrors && outcome.AssemblyCount > 0,
+                ["domainLoaded"] = CompilationResultService.DomainLoadedUtcTicks >= outcome.FinishedAtUtcTicks,
+                ["domainLoadedAtUtcTicks"] = CompilationResultService.DomainLoadedUtcTicks,
+                ["scriptPaths"] = scriptPaths,
+                ["isCompiling"] = false,
+                ["hasErrors"] = outcome.HasErrors,
+                ["errorCount"] = Math.Max(outcome.ErrorCount, outcome.Errors.Count),
+                ["errors"] = errors,
+                ["finishedAtUtc"] = outcome.FinishedAtUtc,
+                ["nextAction"] = outcome.HasErrors
+                    ? "Fix the reported compile errors (they are project-wide), save, then call asset_refresh again and GET its new waitUrl."
+                    : outcome.AssemblyCount > 0 ? "Compilation succeeded and the new script domain is loaded."
+                    : "The cycle finished without compiling assemblies; loaded scripts are unchanged."
+            };
+        }
+
+        private static bool IsPlayModeActive() =>
+            PlayModeOverrideForTests ?? (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode);
 
         private static void ProcessPackageJob(BatchJobRecord job)
         {

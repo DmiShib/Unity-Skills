@@ -1,12 +1,12 @@
 # 🎮 UnitySkills
 
 <p align="center">
-  <img src="docs/Unity-Skills-H.png" alt="Unity-Skills" width="800">
+  <img src="docs/images/Unity-Skills-H.png" alt="Unity-Skills" width="800">
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?style=for-the-badge&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/Skills-805-green?style=for-the-badge" alt="Skills">
+  <img src="https://img.shields.io/badge/Skills-873-green?style=for-the-badge" alt="Skills">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=for-the-badge" alt="License"></a>
   <a href="README.md"><img src="https://img.shields.io/badge/README-English-blue?style=for-the-badge" alt="English"></a>
 </p>
@@ -23,6 +23,52 @@
 
 > 当前官方维护基线为 **Unity 2022.3+**。仓库中仍可能保留部分对 Unity 2021 的兼容逻辑，但后续功能开发、回归验证与适配工作将以 **2022.3+ / Unity 6** 为主。
 
+## 💖 赞助商
+
+<!-- sponsors:start -->
+<details open>
+  <summary>赞助横幅</summary>
+  <p align="center">
+    <a href="https://www.infistar.cc/register?aff=E96F8GCU&amp;ref_source=link" title="Infistar"><img src="docs/sponsors/infistar-cn.png" alt="Unity-Skills × Infistar 无限星河AI" width="800"></a>
+  </p>
+</details>
+
+<div align="center">
+<table>
+  <tr>
+    <th>赞助商</th>
+    <th>赞助内容</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://mirasim.ai" title="Mirasim"><img src="docs/sponsors/mirasim.png" alt="Mirasim" width="96"></a></td>
+    <td>为即将发布的 v3.0 提供大量 API 额度支持，后续也将持续提供 API 支持。</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://www.infistar.cc/register?aff=E96F8GCU&amp;ref_source=link">Infistar 无限星河AI</a></td>
+    <td>
+      <strong>Unity-Skills × Infistar 无限星河AI｜Claude、GPT、Gemini、Grok、DeepSeek 等全家桶，一个 Key，官方价的零头</strong>
+      <details>
+        <summary>查看推广亮点</summary>
+        <ul>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/1f4a5/32.png">💥</a> 低至官方 0.1 折，省 99%：同样的模型，只花官方价的零头</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/2705/32.png">✅</a> 官方渠道，100% 官方纯血模型：不降智、不掺水，每个模型都能验真</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/26a1/32.png">⚡</a> 上千线路安全冗余自动切换：一条线出问题马上换下一条，不再总是报错</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/1f9e9/32.png">🧩</a> 200+ 个模型、16 个品牌：文本、图片、视频一个 Key 全搞定</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/1f3c6/32.png">🏆</a> 100+ 顶级开源项目都在推荐，最高 10 万+ star</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/1f3af/32.png">🎯</a> Claude Code / Cursor / OpenCode 驱动 Unity 自动化开发，一个 Key 搞定多模型调用</li>
+          <li><a href="https://fonts.gstatic.com/s/e/notoemoji/17.0/1f381/32.png">🎁</a> Unity-Skills 用户专属：通过专属链接注册直接送 ¥5</li>
+        </ul>
+      </details>
+    </td>
+  </tr>
+</table>
+</div>
+
+<p align="center">
+  <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#120;&#50;&#49;&#50;&#48;&#48;&#54;&#48;&#50;&#48;&#53;&#64;&#103;&#109;&#97;&#105;&#108;&#46;&#99;&#111;&#109;?subject=Unity-Skills%20%E8%B5%9E%E5%8A%A9%E5%92%A8%E8%AF%A2">成为赞助商 →</a>
+</p>
+<!-- sponsors:end -->
+
 ## 📈 项目贡献排名
 
 <p align="center">
@@ -38,7 +84,7 @@
 
 ## 🚀 核心特性
 
-- 🛠️ **805 REST Skills 全能库**：56 个源文件、54 个分类，另有 28 个 advisory 设计模块，支持 Batch 批处理。
+- 🛠️ **873 REST Skills 全能库**：57 个源文件、55 个分类，另有 30 个 advisory 设计模块，支持 Batch 批处理。
 - ⚡ **支持UnityCLI**：支持绑定UnityCLI，对应项目冷启动，不用开启UnityHub
 - 🔐 **三档权限模式**：Approval / Auto / Bypass + 双轨审批，对齐 Claude Code permission modes。
 - 🤖 **6 大 IDE 原生支持**：Claude Code / Antigravity / Codex / Cursor / OpenCode / Kimi Code，一键安装即用。
@@ -86,7 +132,7 @@ UnitySkills 引入真正的服务端权限系统，对齐 Claude Code permission
 
 老用户升级自动识别旧安装并保持 **Bypass**，行为与原 Full-Auto 完全一致，无需任何操作。双轨审批（Dialog / Panel）、审计日志（`Library/UnitySkillsAudit.jsonl`）、Allowlist 与卸载按钮等完整说明 → [操作模式与治理层](docs/OPERATING_MODES_CN.md)。
 
-> 28 个 advisory 设计模块（架构、性能、设计模式、可测试性、包级源码规则等）在所有模式下均可用，按需自动加载。
+> 30 个 advisory 设计模块（架构、性能、设计模式、可测试性、包级源码规则等）在所有模式下均可用，按需自动加载。
 
 ---
 
@@ -110,7 +156,7 @@ UnitySkills 引入真正的服务端权限系统，对齐 Claude Code permission
 > **总体路线**：安装 Unity 插件 → 开启 UnitySkills 服务器 → AI 使用 Skill
 
 <p align="center">
-  <img src="docs/installation-demo.gif" alt="一键安装演示" width="800">
+  <img src="docs/images/installation-demo.gif" alt="一键安装演示" width="800">
 </p>
 
 ### 1. 安装 Unity 插件
@@ -140,11 +186,13 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 
 ### 3. 一键配置 AI Skills
 1. 打开 `Window > UnitySkills`，切到 **AI Config** 标签页。
-2. 选择对应的终端图标，点击 **"Install"** 即完成配置——安装器会把包内 `unity-skills~/` 模板复制到目标位置，无需手动拷贝。
+2. 选择对应的终端图标，点击 **"Install"** 即完成配置——安装器会把包内 `unity-skills~/` 模板复制到目标位置，并把评测技能 `unity-skills-eval~/` 装到旁边的 `unity-skills-eval/` 目录（用 `/unity-skills-eval` 调用），无需手动拷贝。Custom Path 安装只装主技能。
 
 > 🔄 **更新自动同步**：升级插件后，已安装过的 AI 工具会自动同步到新版本（不会自动安装新目标）；可在 ⚙ 设置抽屉的 **AI 工具** 区关闭。
 >
 > **Codex 特别说明**：Antigravity 和 Codex 工作区共享 `.agents/skills/`——装一次即两边可用，Codex 无需在 `AGENTS.md` 中声明。
+>
+> **Antigravity 特别说明**：全局安装使用 App / CLI / IDE 共用的 `~/.gemini/config/skills/`。更新时会将旧 `~/.gemini/antigravity/skills/` 安装及评测 Skill 一并迁移；只有新目录中已有有效副本后才清理旧模板文件，较新的新目录副本会原样保留，仅清理旧副本。
 
 📘 需要更完整的安装与使用说明，请查看：[安装指南](docs/SETUP_GUIDE_CN.md) | [Setup Guide](docs/SETUP_GUIDE.md)
 
@@ -159,7 +207,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 #### ✅ 标准安装规范 B
 1. **定位 Skills 源码目录**：UPM 包内的 `SkillsForUnity/unity-skills~/` 即为可分发的 Skills 模板（根目录包含 `SKILL.md`）。
 2. **找到工具的 Skills 根目录**：不同工具路径不同，优先以该工具文档为准。
-3. **完整复制**：将整个 `unity-skills~/` 目录内容复制到工具的 Skills 根目录下（重命名为 `unity-skills/`）。
+3. **完整复制**：将整个 `unity-skills~/` 目录内容复制到工具的 Skills 根目录下（重命名为 `unity-skills/`）。如需评测技能 `/unity-skills-eval`，再把 `unity-skills-eval~/` 复制到旁边并命名为 `unity-skills-eval/`。
 4. **创建 agent_config.json**：在 `unity-skills/scripts/` 目录下创建 `agent_config.json` 文件：
    ```json
    {"agentId": "your-agent-name", "installedAt": "2026-02-11T00:00:00Z"}
@@ -178,7 +226,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 以下为已验证的默认目录（若工具配置过自定义路径，请以自定义为准）：
 
 - Claude Code：`~/.claude/skills/`
-- Antigravity：`~/.gemini/antigravity/skills/`（全局）或 `.agents/skills/`（工作区）
+- Antigravity：`~/.gemini/config/skills/`（全局，App / CLI / IDE 共用）或 `.agents/skills/`（工作区，与 Codex 共享）
 - OpenAI Codex：`~/.agents/skills/`（全局）或 `.agents/skills/`（工作区，与 Antigravity 共享）
 - Cursor：`~/.cursor/skills/`（全局）或 `.cursor/skills/`（工作区）；也会自动扫描 `.agents/skills/`
 - OpenCode：`~/.config/opencode/skills/`（全局）或 `.opencode/skills/`（工作区）
@@ -192,14 +240,14 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 ---
 
 <details>
-<summary><b>📦 Skills 分类概要 (805)</b></summary>
+<summary><b>📦 Skills 分类概要 (873)</b></summary>
 
 | 分类 | 数量 | 核心功能 |
 | :--- | :---: | :--- |
 | **YooAsset** | 40 | 热更新打包/Collector 完整 CRUD/BuildReport 资产与依赖分析/PlayMode 运行时验证/Reporter-Debugger-AssetArtScanner 工具 |
 | **Behavior** | 10 | Unity Behavior 行为图资产/Agent 组件/黑板变量（com.unity.behavior，反射实现） |
 | **HybridCLR** | 12 | HybridCLR 热更新设置/代码生成/DLL 编译与拷贝流水线（com.code-philosophy.hybridclr，反射实现） |
-| **Workflow** | 40 | 持久化历史/分级任务快照/内容寻址文件存储/自动清理/会话级撤销/回滚/清空历史/书签/批量查询预览执行作业 |
+| **Workflow** | 42 | 持久化历史/分级任务快照/内容寻址文件存储/自动清理/会话级撤销/回滚/清空历史/书签/批量查询预览执行作业 |
 | **Cinemachine** | 34 | 2.x/3.x双版本自动安装/混合相机/ClearShot/TargetGroup/Spline |
 | **Netcode** | 39 | Netcode for GameObjects 设置/预制体/生命周期/Host-Server-Client 工作流 /NGO 2.5+ 挂载与组件控制器 |
 | **UI** | 29 | Canvas/Button/Text/InputField/Dropdown/ScrollView/Layout/对齐/Image 与 Selectable 工具 |
@@ -217,7 +265,7 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **Decal** | 7 | URP Decal Projector 创建/检查/配置/删除工作流 |
 | **DOTween** | 21 | DOTweenAnimation 编辑器期配置与调参 |
 | **PrimeTween** | 5 | PrimeTween Free 检查、工厂方法发现与运行时补间/序列脚本生成 |
-| **Editor** | 16 | Play 模式运行捕获/逐帧步进/运行时状态查询/选择/撤销重做/上下文获取/变更日志/菜单执行 |
+| **Editor** | 17 | Play 模式运行捕获/逐帧步进/运行时状态查询/选择/撤销重做/上下文获取/变更日志/菜单执行 |
 | **Physics** | 12 | 射线检测/球形投射/盒形投射/物理材质/层碰撞矩阵 |
 | **Script** | 12 | C#脚本创建/读取/替换/列表/信息/重命名/移动/分析 |
 | **Timeline** | 12 | 轨道创建/删除/Clip管理/播放控制/绑定/时长设置 |
@@ -226,17 +274,18 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **Camera** | 12 | Scene View控制/Game Camera创建/属性/截图/正交切换/列表 |
 | **Graphics** | 11 | GraphicsSettings/QualitySettings/SRP 资产操作 |
 | **Package** | 11 | 包管理/安装/移除/搜索/版本/依赖/Cinemachine/Splines |
-| **Prefab** | 11 | 创建/实例化/覆盖应用与恢复/批量实例化/变体/查找实例/资产属性设置 |
+| **Prefab** | 40 | 创建/实例化/覆盖/变体/资产查询、组件与层级编辑、原子批处理 |
 | **Shader** | 11 | Shader创建/URP模板/编译检查/关键字/变体分析/全局关键字 |
 | **Test** | 13 | 测试运行/按名运行/分类/模板创建/汇总统计 |
 | **Animator** | 10 | 动画控制器/参数/状态机/过渡/分配/播放 |
 | **Audio** | 10 | 音频导入设置/AudioSource/AudioClip/AudioMixer/批量 |
 | **Cleaner** | 10 | 未使用资源/重复文件/空文件夹/丢失脚本修复/依赖树 |
-| **Component** | 14 | 添加/移除/属性配置/批量操作/复制/启用禁用 |
+| **Component** | 18 | 添加/移除/属性配置/批量操作/复制/启用禁用 |
 | **Console** | 10 | 日志捕获/清理/导出/统计/暂停控制/折叠/播放清除 |
 | **Debug** | 11 | 错误日志/编译检查/堆栈/程序集/定义符号/内存信息/编辑器健康诊断 |
 | **Event** | 11 | UnityEvent监听器管理/批量添加/复制/状态控制/列举 |
 | **Light** | 11 | 灯光创建/类型配置/强度颜色/批量开关/探针组/反射探针/光照贴图 |
+| **Particle** | 31 | 内置粒子系统（Shuriken）创建/查询/配置：模块类型化补丁、渲染器、爆发、子发射器、静态诊断、播放控制（播放/暂停/停止/模拟/发射）、原子批处理、dryRun 和分片模拟任务（不含 VFX Graph） |
 | **Model** | 10 | 模型导入设置/Mesh信息/材质映射/动画/骨骼/批量 |
 | **NavMesh** | 10 | 烘焙/路径计算/Agent/Obstacle/采样/区域代价 |
 | **Optimization** | 10 | 纹理压缩/网格压缩/音频压缩/场景分析/静态标记/LOD/重复材质/过度绘制 |
@@ -246,16 +295,36 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 | **Smart** | 10 | 场景SQL查询/空间查询/自动布局/对齐地面/网格吸附/随机化/替换 |
 | **Terrain** | 10 | 地形创建/高度图/Perlin噪声/平滑/平坦化/纹理绘制 |
 | **Texture** | 10 | 纹理导入设置/平台设置/Sprite/类型/尺寸查找/批量 |
-| **Project** | 10 | Player 出包/渲染管线/构建设置/包管理/Layer/Tag/PlayerSettings/质量 |
+| **Project** | 11 | Player 出包/渲染管线/构建设置/包管理/Layer/Tag/PlayerSettings/质量 |
 | **Addressables** | 8 | Addressable 资产组/Profiles/Labels/构建路径/构建/条目增删（com.unity.addressables，反射实现） |
 | **QFramework** | 20 | QFramework 架构层代码生成/ViewController 与 UIKit 面板代码生成/UIKit 设置/ResKit AssetBundle 标记-构建-清理/架构扫描/API 文档查询（无 UPM 包，反射实现） |
 | **Sample** | 8 | 基础示例：创建/删除/变换/场景信息 |
 
 > ⚠️ 大部分模块支持 `*_batch` 批量操作，操作多个物体时应优先使用批量 Skills 以提升性能。
 >
-> 🧠 `unity-skills/skills/` 目录下额外提供 **28 个 advisory 设计模块**，用于在脚本编写前辅助 AI 进行架构、性能、可维护性、Inspector 设计与包级源码规则决策。
+> 🧠 `unity-skills/skills/` 目录下额外提供 **30 个 advisory 设计模块**，用于在脚本编写前辅助 AI 进行架构、性能、可维护性、Inspector 设计与包级源码规则决策。
 
 </details>
+
+---
+
+## 🧪 评测集
+
+内置带评分的评测集（题库 1.2.0，共 41 题），可在你自己的 Unity 项目里检验 AI 智能体驱动 UnitySkills 的能力。题目位于 [`SkillsForUnity/Evaluation~/pack/`](SkillsForUnity/Evaluation~/pack/)：`manifest.json` 加 `tasks/<ID>/{prompt.en.md, prompt.zh-CN.md, task.py}`。评分用的断言为私有内容，不随包发布。
+
+| 赛道 | 基础 | 标准 | 挑战 |
+|------|------|------|------|
+| **ops 运维**（编辑器操作） | 6：S01 S03 S04 S06 S08 D01 | 7：T3 T4 T5 T7 T10 OS1 OS2 | 8：OC1–OC8 |
+| **dev 开发**（开发任务） | 6：DB1–DB6 | 6：T1 T2 T9 DS1 DS2 DS3 | 8：DC1–DC8 |
+
+**运行方式**：在 UnitySkills 窗口打开 **评测** 标签页（选题 → 把提示词复制给智能体 → 看进度 → 看结果），或对智能体说 `/unity-skills-eval`。复制出的提示词里带着运行器在你安装位置的完整命令（随包的 `Evaluation~/run_eval.py`，Python 3.9+，仅标准库）。
+
+**前置条件**：
+- 运行模式需为 `Bypass`。
+- 41 题都能在 URP 上跑，其中 12 题（S01 S03 S04 S06 S08 D01 DB1–DB6）也能在 Built-in 上跑；其余 29 题只支持 URP，且需要一个在评测页标记为专用的空工程。
+- DB5、DC5、OC5、OS2、T2 需要 `com.unity.ugui`。
+
+每道题会临时在 `Assets/__UnitySkillsEval/` 下添加资产，结束后运行器会还原你的场景。报告写入 `Library/UnitySkills/eval/sessions/<sessionId>/report.json` 与 `report.md`；等级按严格通过率评定（≥90% 优秀、≥70% 良好、≥50% 及格）。
 
 ---
 
@@ -269,19 +338,22 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │   │   ├── SKILL.md                # 主 Skill 定义 (AI 读取)
 │   │   ├── scripts/
 │   │   │   └── unity_skills.py     # Python 客户端库
-│   │   ├── skills/                 # 82 个模块文档（54 个 REST/模块文档 + 28 个 advisory 文档）
+│   │   ├── skills/                 # 85 个模块文档（55 个 REST/模块文档 + 30 个 advisory 文档）
 │   │   └── references/             # Unity 开发参考文档
+│   ├── unity-skills-eval~/         # /unity-skills-eval 评测技能，装在 unity-skills 旁边
+│   │   └── SKILL.md
+│   ├── Evaluation~/                # 评测集：run_eval.py 运行器、usk_eval/、pack/（manifest + 41 题）
 │   └── Editor/
 │       ├── Locales/                # 独立多语言 JSON 资产 (en.json, zh-CN.json, ru.json)
-│       ├── Skills/                 # 核心 Skill 逻辑 (56 个 *Skills.cs → 54 个 SkillCategory 分类，共 805 Skills)
+│       ├── Skills/                 # 核心 Skill 逻辑 (57 个 *Skills.cs → 55 个 SkillCategory 分类，共 873 Skills)
 │       │   ├── SkillsHttpServer.cs # HTTP 服务器核心 (Producer-Consumer)
 │       │   ├── SkillRouter.cs      # 请求路由 & 反射发现 Skills
 │       │   ├── WorkflowManager.cs  # 持久化工作流 (Task/Session/Snapshot)
 │       │   ├── RegistryService.cs  # 全局注册表 (多实例发现)
-│       │   ├── GameObjectFinder.cs # 统一 GO 查找器 (name/instanceId/path)
+│       │   ├── GameObjectFinder.cs # 统一 GO 查找器 (name/entityId/instanceId/path)
 │       │   ├── BatchExecutor.cs    # 泛型批处理框架
 │       │   ├── Localization.cs     # 多语言本地化管理引擎
-│       │   └── ...                 # 805 Skills 源码
+│       │   └── ...                 # 873 Skills 源码
 │       └── UI/                     # UI Toolkit 窗口与控制器
 │           ├── UnitySkillsWindow.{cs,uxml,uss} # 主控制面板窗口
 │           ├── UnityCliWindow.{cs,uxml,uss}    # Unity CLI 配置面板
@@ -289,7 +361,10 @@ https://github.com/Besty0728/Unity-Skills.git?path=/SkillsForUnity#v1.6.0
 │           ├── Controllers/                    # 页面与组件控制器
 │           └── Tabs/                           # UXML 页面结构与设置抽屉
 ├── docs/
-│   └── SETUP_GUIDE.md              # 完整安装使用指南
+│   ├── SETUP_GUIDE.md              # 完整安装使用指南（另有 _CN 版本）
+│   ├── OPERATING_MODES.md          # 操作模式与治理层（另有 _CN 版本）
+│   ├── images/                     # README 图片
+│   └── sponsors/                   # 赞助商图标
 ├── CHANGELOG.md                    # 版本更新记录
 └── LICENSE                         # MIT 开源协议
 ```

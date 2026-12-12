@@ -216,6 +216,7 @@ namespace UnitySkills
             bool useSetLink = true)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
+            if (!TryResolveGeneratorEase(ease, out ease, out var easeErr)) return easeErr;
             var spec = ResolveRuntimeTweenSpec(targetKind, tweenKind);
             if (spec == null) return UnsupportedTween(targetKind, tweenKind);
 
@@ -244,6 +245,7 @@ namespace UnitySkills
             string stepsJson = null)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
+            if (!TryResolveGeneratorEase(ease, out ease, out var easeErr)) return easeErr;
             var steps = ParseSequenceSteps(stepsJson, tweenKind, duration);
             if (steps == null) return new { error = "stepsJson must be a JSON array of { op: Append|Join|AppendInterval, tweenKind, duration }." };
 
@@ -285,6 +287,7 @@ namespace UnitySkills
             bool useSetLink = true)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
+            if (!TryResolveGeneratorEase(ease, out ease, out var easeErr)) return easeErr;
             var spec = ResolveRuntimeTweenSpec(targetKind, tweenKind);
             if (spec == null) return UnsupportedTween(targetKind, tweenKind);
 
@@ -325,7 +328,7 @@ namespace UnitySkills
             bool isFrom = false,
             bool autoPlay = true,
             bool autoKill = true,
-            string id = null)
+            string id = null, string targetEntityId = null)
         {
             if (!DOTweenReflectionHelper.IsDOTweenInstalled) return NoDOTween();
             if (!DOTweenReflectionHelper.IsDOTweenProInstalled) return NoDOTweenPro();
@@ -333,7 +336,7 @@ namespace UnitySkills
             if (ValidateAnimationSpec(animationType, ease, loopType, duration, loops, delay) is object specErr)
                 return specErr;
 
-            var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath);
+            var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath, entityId: targetEntityId);
             if (err != null) return err;
 
             var result = AddAnimationCore(go, animationType, endValueV3, endValueFloat, endValueColor,
@@ -466,7 +469,7 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetDuration(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0, float? duration = null)
+            int animationIndex = 0, float? duration = null, string targetEntityId = null)
         {
             // Validate the parameter domain before resolving the target: an invalid value is unrelated to
             // whether Pro is installed, so checking here lets this rejection be observed even without the
@@ -476,7 +479,7 @@ namespace UnitySkills
             if (Validate.Required(duration, "duration") is object missing) return missing;
             if (InvalidPositiveError(duration.Value, "duration") is object invalid) return invalid;
 
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             Undo.RecordObject(comp, "DOTween set duration");
@@ -504,7 +507,7 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetEase(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0, string ease = "OutQuad", string easeCurveJson = null)
+            int animationIndex = 0, string ease = "OutQuad", string easeCurveJson = null, string targetEntityId = null)
         {
             // An easeCurveJson that is sent but fails to parse must be rejected before touching the component:
             // otherwise it would fall into the branch that sets ease by name, install OutQuad, and still report
@@ -520,7 +523,7 @@ namespace UnitySkills
                 });
             }
 
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             // The ease name must be validated against the enum this DOTween version actually declares, and this
@@ -564,7 +567,7 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetLoops(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0, int? loops = null, string loopType = null)
+            int animationIndex = 0, int? loops = null, string loopType = null, string targetEntityId = null)
         {
             // Both parameters must be nullable/optional: this setter covers two unrelated halves — if it were
             // declared as int loops = 1, a call sending only loopType would silently turn infinite looping into
@@ -573,7 +576,7 @@ namespace UnitySkills
                 return MissingEitherError("loops", "loopType");
             if (loops.HasValue && InvalidLoopsError(loops.Value) is object invalidLoops) return invalidLoops;
 
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             // Must validate before the first write: writing loops first and then rejecting loopType would leave
@@ -625,7 +628,7 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProSetAnimationField(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0, string fieldName = null, string fieldValue = null)
+            int animationIndex = 0, string fieldName = null, string fieldValue = null, string targetEntityId = null)
         {
             if (Validate.Required(fieldName, "fieldName") is object missingName) return missingName;
             if (DOTweenReflectionHelper.ReservedByDedicatedSkills.Contains(fieldName))
@@ -644,7 +647,7 @@ namespace UnitySkills
             if (fieldValue == null)
                 return MissingFieldValueError(fieldName);
 
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             // "field doesn't exist" and "value doesn't convert" must be reported separately: merging them into
@@ -680,9 +683,9 @@ namespace UnitySkills
             Mode = SkillMode.SemiAuto)]
         public static object DOTweenProGetAnimation(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0)
+            int animationIndex = 0, string targetEntityId = null)
         {
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             var fields = DOTweenReflectionHelper.DumpAllFields(comp);
@@ -703,7 +706,7 @@ namespace UnitySkills
             Mode = SkillMode.SemiAuto)]
         public static object DOTweenProListAnimations(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            bool recursive = false)
+            bool recursive = false, string targetEntityId = null)
         {
             if (!DOTweenReflectionHelper.IsDOTweenProInstalled) return NoDOTweenPro();
 
@@ -711,9 +714,9 @@ namespace UnitySkills
             if (type == null) return NoDOTweenPro();
 
             Component[] comps;
-            if (!string.IsNullOrEmpty(target) || targetInstanceId != 0 || !string.IsNullOrEmpty(targetPath))
+            if (!string.IsNullOrEmpty(target) || targetInstanceId != 0 || !string.IsNullOrEmpty(targetPath) || UnityObjectIdUtility.IsGivenEntityId(targetEntityId))
             {
-                var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath);
+                var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath, entityId: targetEntityId);
                 if (err != null) return err;
                 comps = recursive
                     ? go.GetComponentsInChildren(type, includeInactive: true)
@@ -749,7 +752,7 @@ namespace UnitySkills
             "Copy all fields of a DOTweenAnimation from sourceTarget[sourceIndex] to destTarget (adds a new component).",
             Category = SkillCategory.DOTween, Operation = SkillOperation.Create,
             Tags = new[] { "dotween", "copy", "duplicate", "animation", "pro" },
-            Outputs = new[] { "success" },
+            Outputs = new[] { "success", "skippedFields" },
             // sourceTarget and destTarget are two independently required fields (AND, not "one of") -
             // each is added directly since both are real, literal parameter names.
             RequiresInput = new[] { "sourceTarget", "destTarget" },
@@ -769,15 +772,17 @@ namespace UnitySkills
             var dst = Undo.AddComponent(destGo, type);
             if (dst == null) return new { error = "Failed to add DOTweenAnimation to destination" };
 
+            // Fields that fail to copy used to vanish from the response of a call described as copying all fields.
+            var skipped = new List<string>();
             foreach (var f in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
             {
                 if (f.IsInitOnly) continue;
                 try { f.SetValue(dst, f.GetValue(srcComp)); }
-                catch { /* skip unassignable fields */ }
+                catch (Exception ex) { skipped.Add($"{f.Name} ({ex.GetType().Name})"); }
             }
             WorkflowManager.SnapshotCreatedComponent(dst);
             EditorUtility.SetDirty(dst);
-            return new { success = true, sourceGameObject = srcComp.gameObject.name, destGameObject = destGo.name };
+            return new { success = true, sourceGameObject = srcComp.gameObject.name, destGameObject = destGo.name, skippedFields = skipped.ToArray() };
         }
 
         [UnitySkill("dotween_pro_remove_animation",
@@ -789,9 +794,9 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true, RiskLevel = "low")]
         public static object DOTweenProRemoveAnimation(
             string target = null, int targetInstanceId = 0, string targetPath = null,
-            int animationIndex = 0)
+            int animationIndex = 0, string targetEntityId = null)
         {
-            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex);
+            var (comp, err) = ResolveAnimationComponent(target, targetInstanceId, targetPath, animationIndex, targetEntityId);
             if (err != null) return err;
 
             if (!WorkflowManager.DeleteSceneObject(comp))
@@ -1171,6 +1176,28 @@ namespace UnitySkills
                 return loopTypeErr;
 
             return null;
+        }
+
+        /// <summary>
+        /// Resolves the generators' ease to a declared Ease name (case-insensitively, since the script needs the exact
+        /// identifier); blank means the OutQuad default. SanitizeEnumName alone wrote any identifier-shaped value into
+        /// the script (Ease.Foobar fails to compile) and silently swapped anything else for OutQuad.
+        /// </summary>
+        internal static bool TryResolveGeneratorEase(string ease, out string canonical, out object error)
+        {
+            error = null;
+            var requested = string.IsNullOrWhiteSpace(ease) ? "OutQuad" : ease.Trim();
+            canonical = requested;
+            var names = DOTweenReflectionHelper.EnumNames(DOTweenReflectionHelper.FindTypeInAssemblies(DOTweenReflectionHelper.EaseEnumTypeName));
+            if (names.Length == 0) return true;
+            var match = names.FirstOrDefault(n => string.Equals(n, requested, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                canonical = match;
+                return true;
+            }
+            error = SkillParamUtil.InvalidValueError(ease, "ease", names);
+            return false;
         }
 
         private static object InvalidEnumFieldError(Type owner, string[] candidates, string paramName, string value)
@@ -1616,9 +1643,22 @@ namespace UnitySkills
                 return new { error = evErr };
             }
 
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.DurationFieldCandidates, duration);
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.DelayFieldCandidates, delay);
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.LoopsFieldCandidates, loops);
+            // Plain field writes follow the same rule as ease / loopType below: a failed one (field missing or
+            // retyped on this version) used to leave the component on its default while reporting success.
+            string failedField = null;
+            void SetOrFail(string[] candidates, object value, string label)
+            {
+                if (failedField == null && !DOTweenReflectionHelper.SetFieldByCandidates(comp, candidates, value))
+                    failedField = label;
+            }
+            SetOrFail(DOTweenReflectionHelper.DurationFieldCandidates, duration, "duration");
+            SetOrFail(DOTweenReflectionHelper.DelayFieldCandidates, delay, "delay");
+            SetOrFail(DOTweenReflectionHelper.LoopsFieldCandidates, loops, "loops");
+            if (failedField != null)
+            {
+                Undo.DestroyObjectImmediate(comp);
+                return FieldWriteFailed(failedField);
+            }
             // The result of writing ease / loopType must be checked: a failed write leaves the component on its
             // default value while the skill still reports success:true without echoing any requested value.
             // Typos are already caught by ValidateAnimationSpec before the component was added, so reaching here
@@ -1635,12 +1675,17 @@ namespace UnitySkills
                 return SkillParamUtil.InvalidValueError(ease, "ease",
                     DOTweenReflectionHelper.EnumNamesForField(type, DOTweenReflectionHelper.EaseFieldCandidates));
             }
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.IsRelativeFieldCandidates, isRelative);
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.IsFromFieldCandidates, isFrom);
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.AutoPlayFieldCandidates, autoPlay);
-            DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.AutoKillFieldCandidates, autoKill);
+            SetOrFail(DOTweenReflectionHelper.IsRelativeFieldCandidates, isRelative, "isRelative");
+            SetOrFail(DOTweenReflectionHelper.IsFromFieldCandidates, isFrom, "isFrom");
+            SetOrFail(DOTweenReflectionHelper.AutoPlayFieldCandidates, autoPlay, "autoPlay");
+            SetOrFail(DOTweenReflectionHelper.AutoKillFieldCandidates, autoKill, "autoKill");
             if (!string.IsNullOrEmpty(id))
-                DOTweenReflectionHelper.SetFieldByCandidates(comp, DOTweenReflectionHelper.IdFieldCandidates, id);
+                SetOrFail(DOTweenReflectionHelper.IdFieldCandidates, id, "id");
+            if (failedField != null)
+            {
+                Undo.DestroyObjectImmediate(comp);
+                return FieldWriteFailed(failedField);
+            }
 
             WorkflowManager.SnapshotCreatedComponent(comp);
             EditorUtility.SetDirty(comp);
@@ -1655,12 +1700,19 @@ namespace UnitySkills
             };
         }
 
+        private static object FieldWriteFailed(string field) => new
+        {
+            error = $"Could not write '{field}' on DOTweenAnimation: this DOTween Pro version has no compatible field. Nothing was added.",
+            errorCode = SkillParamUtil.SemanticInvalidCode,
+            parameter = field,
+        };
+
         private static (Component comp, object error) ResolveAnimationComponent(
-            string target, int targetInstanceId, string targetPath, int animationIndex)
+            string target, int targetInstanceId, string targetPath, int animationIndex, string targetEntityId = null)
         {
             if (!DOTweenReflectionHelper.IsDOTweenProInstalled) return (null, NoDOTweenPro());
 
-            var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath);
+            var (go, err) = GameObjectFinder.FindOrError(name: target, instanceId: targetInstanceId, path: targetPath, entityId: targetEntityId);
             if (err != null) return (null, err);
 
             var type = DOTweenReflectionHelper.FindTypeInAssemblies(DOTweenReflectionHelper.DOTweenAnimationTypeName);

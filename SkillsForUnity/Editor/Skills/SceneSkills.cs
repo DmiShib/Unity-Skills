@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine.SceneManagement;
@@ -14,10 +14,16 @@ namespace UnitySkills
     /// </summary>
     public static class SceneSkills
     {
+        private const string SceneNameNote = "Bare scene name, no '.unity' extension or folder path -- appending either breaks the match against loaded scenes.";
+
+        internal static bool? PlayingOverrideForTests;
+        private static bool IsPlaying => PlayingOverrideForTests ?? EditorApplication.isPlaying;
+
         [UnitySkill("scene_create", "Create a new empty scene",
             Category = SkillCategory.Scene, Operation = SkillOperation.Create,
             Tags = new[] { "new", "empty", "setup" },
             Outputs = new[] { "scenePath", "sceneName" },
+            RequiredParams = new[] { "scenePath" },
             TracksWorkflow = true,
             MutatesScene = true, MutatesAssets = true, RiskLevel = "high")]
         public static object SceneCreate(string scenePath)
@@ -30,7 +36,8 @@ namespace UnitySkills
                 Directory.CreateDirectory(dir);
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            EditorSceneManager.SaveScene(scene, scenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                return SaveFailedError(scenePath, "scenePath");
             AssetDatabase.Refresh();
 
             // SaveScene has already written the new .unity to disk; record it as Created, so on undo moving it into the storage area is equivalent to deleting it
@@ -47,7 +54,9 @@ namespace UnitySkills
             Outputs = new[] { "sceneName", "scenePath" },
             RequiresInput = new[] { "scenePath" },
             MutatesScene = true, RiskLevel = "high")]
-        public static object SceneLoad(string scenePath, bool additive = false)
+        public static object SceneLoad(string scenePath,
+            [SkillParam("true = OpenSceneMode.Additive, keeps other loaded scenes open; false = Single, closes them first.")]
+            bool additive = false)
         {
             if (!File.Exists(scenePath))
                 return new { error = $"Scene not found: {scenePath}" };
@@ -58,15 +67,30 @@ namespace UnitySkills
             return new { success = true, sceneName = scene.name, scenePath = scene.path };
         }
 
-        [UnitySkill("scene_save", "Save the current scene. Undo restores the on-disk .unity file; if the scene is open, reload it (Reload Scene) to see the reverted state.",
+        [UnitySkill("scene_save", "Save the current scene. Undo restores the on-disk .unity file when the scene is closed; while it is open, undo leaves the file alone and marks the scene dirty, so save it to apply.",
             Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
             Tags = new[] { "save", "persist", "write" },
             Outputs = new[] { "scenePath" },
             TracksWorkflow = true,
             MutatesAssets = true, RiskLevel = "high")]
-        public static object SceneSave(string scenePath = null)
+        public static object SceneSave(
+            [SkillParam("Omit to overwrite the active scene's own file; a different path re-associates the active scene with that file (Save As), not a copy.")]
+            string scenePath = null)
         {
             if (!string.IsNullOrEmpty(scenePath) && Validate.SafePath(scenePath, "scenePath") is object pathErr) return pathErr;
+
+            // EditorSceneManager.SaveScene throws during Play Mode, which the router would report as INTERNAL.
+            if (IsPlaying)
+                return new
+                {
+                    error = "Scenes cannot be saved in Play Mode.",
+                    errorCode = SkillErrorCode.SemanticInvalid.ToWireString(),
+                    retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                    suggestedFixes = new[]
+                    {
+                        new { action = "retry", skill = "editor_stop", reason = "Exit Play Mode first, then save the scene." }
+                    }
+                };
 
             var scene = SceneManager.GetActiveScene();
             var path = scenePath ?? scene.path;
@@ -77,7 +101,7 @@ namespace UnitySkills
             // Makes the save reversible. Overwriting an existing .unity counts as Modified: the old bytes must be backed up into the
             // content-addressed store *before* SaveScene overwrites the file (written back to disk on undo). Saving to a brand-new path counts as Created: it must be
             // recorded *after* the file exists (undo moves the new file into the store, redo restores it).
-            // Undo/redo operates on the on-disk file; the currently open scene needs to be reloaded to reflect the change.
+            // Undo/redo operates on the on-disk file when the scene is closed; while it is open, undo marks the scene dirty and the next save applies it.
             bool existedBefore = File.Exists(path);
             if (existedBefore)
             {
@@ -85,7 +109,8 @@ namespace UnitySkills
                 if (oldAsset != null) WorkflowManager.SnapshotObject(oldAsset);
             }
 
-            EditorSceneManager.SaveScene(scene, path);
+            if (!EditorSceneManager.SaveScene(scene, path))
+                return SaveFailedError(path, "scenePath");
 
             if (!existedBefore)
             {
@@ -124,13 +149,15 @@ namespace UnitySkills
             };
         }
 
-        [UnitySkill("scene_get_hierarchy", "Get scene hierarchy tree",
+        [UnitySkill("scene_get_hierarchy", "Get the active scene's hierarchy as a JSON tree, inactive objects included. Always the whole scene: there is no rootPath or includeInactive parameter; for one parent's children use batch_query_gameobjects (queryJson parentPath).",
             Category = SkillCategory.Scene, Operation = SkillOperation.Query,
             Tags = new[] { "hierarchy", "tree", "structure" },
             Outputs = new[] { "sceneName", "hierarchy" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object SceneGetHierarchy(int maxDepth = 3)
+        public static object SceneGetHierarchy(
+            [SkillParam("Levels of children expanded below the root objects (0 = roots only). A node cut off by it reports childCount > 0 and no children.")]
+            int maxDepth = 3)
         {
             var scene = SceneManager.GetActiveScene();
             var roots = scene.GetRootGameObjects();
@@ -196,7 +223,9 @@ namespace UnitySkills
             Category = SkillCategory.Scene, Operation = SkillOperation.Execute,
             Tags = new[] { "screenshot", "capture", "image", "gameview", "playmode" },
             Outputs = new[] { "path", "width", "height", "isPlaying", "note", "imageBase64", "imageWidth", "imageHeight", "imageBytes" })]
-        public static object SceneScreenshot(string filename = "screenshot.png", int width = 1920, int height = 1080, bool returnImage = false, int maxDimension = 1280)
+        public static object SceneScreenshot(string filename = "screenshot.png", int width = 1920, int height = 1080, bool returnImage = false,
+            [SkillParam("Caps the longest side of the returnImage base64 PNG (clamped 256-4096); the file written to disk is unaffected.")]
+            int maxDimension = 1280)
         {
             // Strip all path components, to prevent writing outside Screenshots/
             filename = Path.GetFileName(filename);
@@ -296,8 +325,21 @@ namespace UnitySkills
             Tags = new[] { "unload", "close", "multi-scene" },
             Outputs = new[] { "unloaded" },
             RequiresInput = new[] { "sceneName" })]
-        public static object SceneUnload(string sceneName)
+        public static object SceneUnload([SkillParam(SceneNameNote)] string sceneName)
         {
+            // Unloading saves a dirty scene first, and EditorSceneManager cannot save in Play Mode.
+            if (IsPlaying)
+                return new
+                {
+                    error = "Scenes cannot be unloaded in Play Mode.",
+                    errorCode = SkillErrorCode.SemanticInvalid.ToWireString(),
+                    retryStrategy = SkillErrorResponse.RetryFixAndRetry,
+                    suggestedFixes = new[]
+                    {
+                        new { action = "retry", skill = "editor_stop", reason = "Exit Play Mode first, then unload the scene." }
+                    }
+                };
+
             Scene sceneToUnload = default;
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
@@ -315,12 +357,12 @@ namespace UnitySkills
             if (SceneManager.sceneCount <= 1)
                 return new { success = false, error = "Cannot unload the only loaded scene" };
 
-            if (sceneToUnload.isDirty)
-            {
-                EditorSceneManager.SaveScene(sceneToUnload);
-            }
+            // Closing a dirty scene whose save failed would silently drop its unsaved edits.
+            if (sceneToUnload.isDirty && !EditorSceneManager.SaveScene(sceneToUnload))
+                return SaveFailedError(sceneToUnload.path, "sceneName");
 
-            EditorSceneManager.CloseScene(sceneToUnload, true);
+            if (!EditorSceneManager.CloseScene(sceneToUnload, true))
+                return new { success = false, error = $"Unity refused to close scene '{sceneName}'." };
             return new { success = true, unloaded = sceneName };
         }
 
@@ -329,7 +371,7 @@ namespace UnitySkills
             Tags = new[] { "active", "focus", "multi-scene" },
             Outputs = new[] { "activeScene" },
             RequiresInput = new[] { "sceneName" })]
-        public static object SceneSetActive(string sceneName)
+        public static object SceneSetActive([SkillParam(SceneNameNote)] string sceneName)
         {
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
@@ -339,7 +381,8 @@ namespace UnitySkills
                     if (!scene.isLoaded)
                         return new { success = false, error = $"Scene '{sceneName}' is not loaded" };
 
-                    SceneManager.SetActiveScene(scene);
+                    if (!SceneManager.SetActiveScene(scene))
+                        return new { success = false, error = $"Unity refused to make scene '{sceneName}' active." };
                     return new { success = true, activeScene = scene.name };
                 }
             }
@@ -348,17 +391,25 @@ namespace UnitySkills
         [UnitySkill("scene_find_objects", "Search GameObjects by name pattern, tag, or component type. For advanced search (regex, layer, path) use gameobject_find.",
             Category = SkillCategory.Scene, Operation = SkillOperation.Query,
             Tags = new[] { "search", "filter", "find", "objects" },
-            Outputs = new[] { "count", "objects", "instanceId", "path" },
+            Outputs = new[] { "count", "totalMatched", "truncated", "objects", "instanceId", "path" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object SceneFindObjects(string namePattern = null, string tag = null, string componentType = null, int limit = 50)
+        public static object SceneFindObjects(
+            [SkillParam("Case-insensitive substring match, not a wildcard or regex pattern (for regex use gameobject_find).")]
+            string namePattern = null,
+            string tag = null, string componentType = null,
+            [SkillParam("Max objects returned. count is how many came back, totalMatched every match; truncated=true means limit cut the list, so raise it to see the rest.")]
+            int limit = 50)
         {
             IEnumerable<GameObject> objects = GameObjectFinder.GetSceneObjects();
 
+            // An undefined tag makes CompareTag log an error and match nothing (the old try/catch around the lazy Where
+            // never saw it), so it read as "no object has this tag"; check up front.
             if (!string.IsNullOrEmpty(tag))
             {
-                try { objects = objects.Where(go => go.CompareTag(tag)); }
-                catch { return new { error = $"Invalid tag: {tag}" }; }
+                if (!SkillsCommon.IsTagDefined(tag))
+                    return SkillParamUtil.InvalidValueError(tag, "tag", UnityEditorInternal.InternalEditorUtility.tags);
+                objects = objects.Where(go => go.CompareTag(tag));
             }
 
             if (!string.IsNullOrEmpty(namePattern))
@@ -367,17 +418,26 @@ namespace UnitySkills
             if (!string.IsNullOrEmpty(componentType))
             {
                 var type = ComponentSkills.FindComponentType(componentType);
-                if (type == null) return new { error = $"Component type not found: {componentType}" };
+                if (type == null) return ComponentSkills.UnknownComponentTypeError(componentType, "componentType");
                 objects = objects.Where(go => go.GetComponent(type) != null);
             }
 
-            var results = objects.Take(limit).Select(go => new {
+            var results = GameObjectSkills.TakeWithTotal(objects, limit, out var total).Select(go => new {
                 name = go.name, path = GameObjectFinder.GetCachedPath(go), entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go),
                 active = go.activeInHierarchy, tag = go.tag
             }).ToArray();
 
-            return new { success = true, count = results.Length, objects = results };
+            return new { success = true, count = results.Length, totalMatched = total, truncated = total > results.Length, objects = results };
         }
+
+        // SaveScene reports failure (read-only or locked file or folder) only through its bool; ignoring it
+        // answered success for a scene that was never written.
+        private static object SaveFailedError(string path, string parameter) => new
+        {
+            success = false,
+            error = $"Unity could not save the scene to '{path}' (read-only or locked file or folder?); the Console has the reason.",
+            parameter,
+        };
     }
 }
 

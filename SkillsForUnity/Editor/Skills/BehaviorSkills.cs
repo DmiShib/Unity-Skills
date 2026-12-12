@@ -113,10 +113,12 @@ namespace UnitySkills
         {
             error = "Unity Behavior package (com.unity.behavior) is not installed. " +
                     "All behavior_* skills require it.",
-            errorCode = "PACKAGE_NOT_INSTALLED",
+            // A code the router does not know was dropped and the message reclassified; name the real one.
+            errorCode = "MISSING_PACKAGE",
             package = PackageId,
-            suggestedFixes = new[]
+            suggestedFixes = new object[]
             {
+                SkillErrorResponse.AskUserBeforeInstall(),
                 "Install it with the package_install skill: packageName=\"com.unity.behavior\"",
                 "Or install manually: Window > Package Manager > Unity Registry > Behavior",
                 "After installing, wait for the Domain Reload to finish, then call behavior_status to confirm"
@@ -845,7 +847,7 @@ namespace UnitySkills
     /// structured installation hint, without a compile failure or a thrown exception.
     ///
     /// Node-level graph topology editing is deliberately out of scope; see the Limitations section of the
-    /// module's SKILL.md.
+    /// module's MODULE.md.
     /// </summary>
     public static class BehaviorSkills
     {
@@ -1169,7 +1171,7 @@ namespace UnitySkills
             MutatesScene = true,
             RequiresPackages = new[] { PackageId })]
         public static object BehaviorAgentAdd(string name = null, int instanceId = 0, string path = null,
-            string graphAssetPath = null)
+            string graphAssetPath = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
 
@@ -1177,7 +1179,7 @@ namespace UnitySkills
             if (agentType == null)
                 return BehaviorReflectionHelper.ApiMismatch("type Unity.Behavior.BehaviorGraphAgent was not found");
 
-            var (go, findError) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, findError) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findError != null) return findError;
 
             // Resolve the graph before touching the scene, so a bad path doesn't leave behind a half-configured agent.
@@ -1239,11 +1241,11 @@ namespace UnitySkills
             ReadOnly = true,
             RequiresPackages = new[] { PackageId },
             Mode = SkillMode.SemiAuto)]
-        public static object BehaviorAgentGet(string name = null, int instanceId = 0, string path = null)
+        public static object BehaviorAgentGet(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
 
-            var (agent, agentError) = FindAgentOrError(name, instanceId, path);
+            var (agent, agentError) = FindAgentOrError(name, instanceId, path, entityId);
             if (agentError != null) return agentError;
 
             var graph = BehaviorReflectionHelper.GetMemberOrNull(agent, "Graph") as UnityEngine.Object;
@@ -1286,12 +1288,12 @@ namespace UnitySkills
             RequiresPackages = new[] { PackageId },
             RiskLevel = "medium")]
         public static object BehaviorAgentSetGraph(string graphAssetPath, string name = null, int instanceId = 0,
-            string path = null)
+            string path = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
             if (Validate.Required(graphAssetPath, "graphAssetPath") is object requiredError) return requiredError;
 
-            var (agent, agentError) = FindAgentOrError(name, instanceId, path);
+            var (agent, agentError) = FindAgentOrError(name, instanceId, path, entityId);
             if (agentError != null) return agentError;
 
             var resolveError = ResolveRuntimeGraph(graphAssetPath, out var runtimeGraph);
@@ -1307,6 +1309,7 @@ namespace UnitySkills
             {
                 success = true,
                 gameObject = agent.gameObject.name,
+                entityId = UnityObjectIdUtility.GetEntityId(agent.gameObject),
                 instanceId = UnityObjectIdUtility.GetObjectId(agent.gameObject),
                 graphAssetPath,
                 graphName = graph != null ? graph.name : null
@@ -1377,7 +1380,7 @@ namespace UnitySkills
             // This is a genuine either/or: a graph asset path reads authoring defaults, a GameObject locator
             // reads a specific agent's runtime variables. Declaring only "gameObject" would wrongly reject
             // a valid {graphAssetPath: …} request body, so this token names both sides, which
-            // SkillPlanningService._requiredInputGroups maps to {name, path, instanceId, graphAssetPath} —
+            // SkillPlanningService._requiredInputGroups maps to {name, path, instanceId, entityId, graphAssetPath} —
             // an empty request body gets rejected right at the entry point, rather than running all the way
             // to the hand-written "Provide either …" error.
             RequiresInput = new[] { "gameObject|graphAssetPath" },
@@ -1385,16 +1388,17 @@ namespace UnitySkills
             RequiresPackages = new[] { PackageId },
             Mode = SkillMode.SemiAuto)]
         public static object BehaviorBlackboardList(string graphAssetPath = null, string name = null,
-            int instanceId = 0, string path = null)
+            int instanceId = 0, string path = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
 
-            var hasGameObject = !string.IsNullOrWhiteSpace(name) || instanceId != 0 || !string.IsNullOrWhiteSpace(path);
+            var hasGameObject = !string.IsNullOrWhiteSpace(name) || instanceId != 0 || !string.IsNullOrWhiteSpace(path) ||
+                UnityObjectIdUtility.IsGivenEntityId(entityId);
             if (!hasGameObject && string.IsNullOrWhiteSpace(graphAssetPath))
             {
                 return new
                 {
-                    error = "Provide either graphAssetPath (asset defaults) or a GameObject locator (name/instanceId/path) for an agent.",
+                    error = "Provide either graphAssetPath (asset defaults) or a GameObject locator (name/entityId/instanceId/path) for an agent.",
                     suggestedFixes = new[]
                     {
                         "behavior_graph_list returns the graphAssetPath values in this project.",
@@ -1405,7 +1409,7 @@ namespace UnitySkills
 
             if (hasGameObject)
             {
-                var (agent, agentError) = FindAgentOrError(name, instanceId, path);
+                var (agent, agentError) = FindAgentOrError(name, instanceId, path, entityId);
                 if (agentError != null) return agentError;
 
                 var graph = BehaviorReflectionHelper.GetMemberOrNull(agent, "Graph") as UnityEngine.Object;
@@ -1468,7 +1472,7 @@ namespace UnitySkills
         [UnitySkill("behavior_blackboard_set", "Set a blackboard variable value. With a GameObject locator this writes the agent-level override on that BehaviorGraphAgent; with graphAssetPath it writes the graph asset's authoring default and rebuilds the baked blackboard. Supports int/float/bool/string/enum/Vector2-3-4/Color/Quaternion and UnityEngine.Object references by asset path or scene name",
             Category = SkillCategory.Behavior, Operation = SkillOperation.Modify,
             Tags = new[] { "behavior", "blackboard", "variable", "set", "override", "ai", "behavior-tree" },
-            Outputs = new[] { "target", "variable", "type", "value" },
+            Outputs = new[] { "target", "variable", "type", "value", "warning" },
             RequiresInput = new[] { "variable" },
             TracksWorkflow = true,
             MutatesScene = true,
@@ -1476,17 +1480,18 @@ namespace UnitySkills
             RequiresPackages = new[] { PackageId },
             RiskLevel = "medium")]
         public static object BehaviorBlackboardSet(string variable, object value = null, string graphAssetPath = null,
-            string name = null, int instanceId = 0, string path = null)
+            string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
             if (!BehaviorReflectionHelper.IsInstalled) return BehaviorReflectionHelper.NotInstalled();
             if (Validate.Required(variable, "variable") is object requiredError) return requiredError;
 
-            var hasGameObject = !string.IsNullOrWhiteSpace(name) || instanceId != 0 || !string.IsNullOrWhiteSpace(path);
+            var hasGameObject = !string.IsNullOrWhiteSpace(name) || instanceId != 0 || !string.IsNullOrWhiteSpace(path) ||
+                UnityObjectIdUtility.IsGivenEntityId(entityId);
             if (!hasGameObject && string.IsNullOrWhiteSpace(graphAssetPath))
             {
                 return new
                 {
-                    error = "Provide either a GameObject locator (name/instanceId/path) to set an agent override, " +
+                    error = "Provide either a GameObject locator (name/entityId/instanceId/path) to set an agent override, " +
                             "or graphAssetPath to set the graph asset default.",
                     suggestedFixes = new[]
                     {
@@ -1497,7 +1502,7 @@ namespace UnitySkills
             }
 
             return hasGameObject
-                ? SetAgentBlackboardVariable(variable, value, name, instanceId, path)
+                ? SetAgentBlackboardVariable(variable, value, name, instanceId, path, entityId)
                 : SetAssetBlackboardVariable(variable, value, graphAssetPath);
         }
 
@@ -1506,9 +1511,9 @@ namespace UnitySkills
         // ==================================================================================
 
         private static object SetAgentBlackboardVariable(string variableName, object value, string name,
-            int instanceId, string path)
+            int instanceId, string path, string entityId)
         {
-            var (agent, agentError) = FindAgentOrError(name, instanceId, path);
+            var (agent, agentError) = FindAgentOrError(name, instanceId, path, entityId);
             if (agentError != null) return agentError;
 
             var graph = BehaviorReflectionHelper.GetMemberOrNull(agent, "Graph") as UnityEngine.Object;
@@ -1534,7 +1539,7 @@ namespace UnitySkills
                 {
                     error = $"Blackboard variable '{variableName}' was not found on graph '{graph.name}'.",
                     availableVariables = BehaviorReflectionHelper.ListVariableNames(graphVariables),
-                    suggestedFixes = new[] { "Call behavior_blackboard_list to see the exact variable names." }
+                    suggestedFixes = new[] { "Variable names are case-sensitive: call behavior_blackboard_list to see the exact variable names." }
                 };
             }
 
@@ -1598,6 +1603,7 @@ namespace UnitySkills
                 success = true,
                 target = "agent",
                 gameObject = agent.gameObject.name,
+                entityId = UnityObjectIdUtility.GetEntityId(agent.gameObject),
                 instanceId = UnityObjectIdUtility.GetObjectId(agent.gameObject),
                 graphName = graph.name,
                 variable = variableName,
@@ -1667,11 +1673,19 @@ namespace UnitySkills
 
             // Mirrors the order of BehaviorAuthoringGraph.RebuildGraphAndBlackboardRuntimeData():
             // mark the blackboard dirty and rebake it first, then rebake and save the graph, so the runtime sub-assets stay in sync with it.
-            BehaviorReflectionHelper.TryInvoke(blackboard, "SetAssetDirty", null, out _, out _);
-            BehaviorReflectionHelper.TryInvoke(blackboard, "BuildRuntimeBlackboard", null, out _, out _);
-            BehaviorReflectionHelper.TryInvoke(authoring, "SetAssetDirty", new object[] { true }, out _, out _);
-            BehaviorReflectionHelper.TryInvoke(authoring, "BuildRuntimeGraph", new object[] { true }, out _, out _);
-            BehaviorReflectionHelper.TryInvoke(authoring, "SaveAsset", null, out _, out _);
+            // Each result is checked: the rebake is what makes the new value visible to agents, and unlike
+            // behavior_graph_create (which verifies by reloading the runtime graph) this used to report success either way.
+            var rebuildFailures = new List<string>();
+            void Rebake(object target, string method, object[] args)
+            {
+                if (!BehaviorReflectionHelper.TryInvoke(target, method, args, out _, out var invokeError))
+                    rebuildFailures.Add($"{method} ({invokeError})");
+            }
+            Rebake(blackboard, "SetAssetDirty", null);
+            Rebake(blackboard, "BuildRuntimeBlackboard", null);
+            Rebake(authoring, "SetAssetDirty", new object[] { true });
+            Rebake(authoring, "BuildRuntimeGraph", new object[] { true });
+            Rebake(authoring, "SaveAsset", null);
 
             if (blackboardObject != null) EditorUtility.SetDirty(blackboardObject);
             EditorUtility.SetDirty(authoring);
@@ -1686,18 +1700,22 @@ namespace UnitySkills
                 variable = variableName,
                 type = declaredType.Name,
                 value = RenderPipelineSkillsCommon.ToSerializableValue(converted),
-                note = "Written as the graph asset default. Existing agents keep their own overrides."
+                note = "Written as the graph asset default. Existing agents keep their own overrides.",
+                warning = rebuildFailures.Count > 0
+                    ? $"The graph asset value was written, but rebaking the runtime blackboard failed: {string.Join(", ", rebuildFailures)}. " +
+                      "Open the graph once in the Behavior editor window before relying on agents seeing the new value."
+                    : null
             };
         }
 
         /// <summary>Locates the GameObject and requires that it has a BehaviorGraphAgent attached.</summary>
-        private static (Component agent, object error) FindAgentOrError(string name, int instanceId, string path)
+        private static (Component agent, object error) FindAgentOrError(string name, int instanceId, string path, string entityId)
         {
             var agentType = BehaviorReflectionHelper.AgentType;
             if (agentType == null)
                 return (null, BehaviorReflectionHelper.ApiMismatch("type Unity.Behavior.BehaviorGraphAgent was not found"));
 
-            var (go, findError) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, findError) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (findError != null) return (null, findError);
 
             var agent = go.GetComponent(agentType);

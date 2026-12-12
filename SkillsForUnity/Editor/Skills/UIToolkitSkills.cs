@@ -17,7 +17,7 @@ namespace UnitySkills
     {
         // ============================ File operations ============================
 
-        [UnitySkill("uitk_create_uss", "Create a USS stylesheet file for UI Toolkit",
+        [UnitySkill("uitk_create_uss", "Create a USS stylesheet file for UI Toolkit. USS is a CSS subset: display:grid, box-shadow, calc(), @media, ::before, z-index and gradients are not supported.",
             Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create,
             Tags = new[] { "uss", "stylesheet", "ui-toolkit", "style" },
             Outputs = new[] { "path", "lines" },
@@ -232,17 +232,17 @@ namespace UnitySkills
             int sortOrder = 0,
             string parentName = null,
             int parentInstanceId = 0,
-            string parentPath = null)
+            string parentPath = null, string parentEntityId = null)
         {
             var go = new GameObject(name);
 
-            if (!string.IsNullOrEmpty(parentName) || parentInstanceId != 0 || !string.IsNullOrEmpty(parentPath))
+            if (!string.IsNullOrEmpty(parentName) || parentInstanceId != 0 || !string.IsNullOrEmpty(parentPath) || UnityObjectIdUtility.IsGivenEntityId(parentEntityId))
             {
-                var parent = GameObjectFinder.Find(parentName, parentInstanceId, parentPath);
+                var parent = GameObjectFinder.Find(parentName, parentInstanceId, parentPath, entityId: parentEntityId);
                 if (parent == null)
                 {
                     UnityEngine.Object.DestroyImmediate(go);
-                    return new { error = $"Parent not found: {parentName ?? parentPath}" };
+                    return new { error = $"Parent not found: {parentName ?? parentPath ?? parentEntityId}" };
                 }
                 go.transform.SetParent(parent.transform, false);
             }
@@ -309,11 +309,11 @@ namespace UnitySkills
             string path = null,
             string uxmlPath = null,
             string panelSettingsPath = null,
-            int? sortOrder = null)
+            int? sortOrder = null, string entityId = null)
         {
-            var go = GameObjectFinder.Find(name, instanceId, path);
+            var go = GameObjectFinder.Find(name, instanceId, path, entityId: entityId);
             if (go == null)
-                return new { error = $"GameObject not found: {name ?? path}" };
+                return new { error = $"GameObject not found: {name ?? path ?? entityId}" };
 
             var doc = go.GetComponent<UIDocument>() ?? go.AddComponent<UIDocument>();
             Undo.RecordObject(doc, "Set UIDocument");
@@ -743,6 +743,8 @@ namespace UnitySkills
         {
             if (Validate.Required(template, "template") is object tErr) return tErr;
             if (Validate.SafePath(savePath, "savePath") is object pErr) return pErr;
+            if (!TemplateNames.Contains(template.Trim().ToLowerInvariant()))
+                return SkillParamUtil.InvalidValueError(template, "template", TemplateNames);
 
             var dir = savePath.TrimEnd('/', '\\');
             var uiName = !string.IsNullOrEmpty(name)
@@ -758,7 +760,7 @@ namespace UnitySkills
             if (!Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
-            GetTemplateContent(template.ToLower(), uiName, $"{uiName}.uss", out var ussContent, out var uxmlContent);
+            GetTemplateContent(template.Trim().ToLowerInvariant(), uiName, $"{uiName}.uss", out var ussContent, out var uxmlContent);
 
             File.WriteAllText(ussFilePath, ussContent, SkillsCommon.Utf8NoBom);
             File.WriteAllText(uxmlFilePath, uxmlContent, SkillsCommon.Utf8NoBom);
@@ -1120,6 +1122,9 @@ namespace UnitySkills
             return new { tag, attributes = attrs, children };
         }
 
+        private static readonly string[] TemplateNames =
+            { "menu", "hud", "dialog", "settings", "inventory", "list", "tab-view", "toolbar", "card", "notification" };
+
         private static void GetTemplateContent(string template, string uiName, string ussFilePath,
             out string ussContent, out string uxmlContent)
         {
@@ -1468,6 +1473,7 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             Category = SkillCategory.UIToolkit, Operation = SkillOperation.Modify,
             Tags = new[] { "add", "uxml", "element", "visual-element" },
             Outputs = new[] { "path", "elementType", "elementName", "parentName" },
+            RequiredParams = new[] { "elementType" },
             RequiresInput = new[] { "filePath" },
             TracksWorkflow = true,
             MutatesAssets = true)]
@@ -1475,7 +1481,7 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
             string filePath, string elementType, string parentName = null,
             string elementName = null, string text = null,
             string classes = null, string style = null,
-            string bindingPath = null)
+            [SkillParam("binding-path is the old SerializedObject editor binding, not runtime data binding; use uitk_runtime_binding_add for runtime data.")] string bindingPath = null)
         {
             if (Validate.SafePath(filePath, "filePath") is object pathErr) return pathErr;
             if (Validate.Required(elementType, "elementType") is object typeErr) return typeErr;
@@ -1625,10 +1631,11 @@ $@"<?xml version=""1.0"" encoding=""utf-8""?>
 
         // ============================ USS operations ============================
 
-        [UnitySkill("uitk_add_uss_rule", "Add or update a USS rule in a stylesheet file",
+        [UnitySkill("uitk_add_uss_rule", "Add or update a USS rule in a stylesheet file. USS is a CSS subset: display:grid, box-shadow, calc(), @media, ::before, z-index and gradients are not supported.",
             Category = SkillCategory.UIToolkit, Operation = SkillOperation.Create | SkillOperation.Modify,
             Tags = new[] { "uss", "rule", "selector", "style" },
             Outputs = new[] { "path", "selector", "action" },
+            RequiredParams = new[] { "selector", "properties" },
             RequiresInput = new[] { "filePath" },
             TracksWorkflow = true,
             MutatesAssets = true)]
@@ -1946,11 +1953,11 @@ public class {className} : MonoBehaviour
             Mode = SkillMode.SemiAuto)]
         public static object UitkInspectDocument(
             string name = null, int instanceId = 0, string path = null,
-            int depth = 5)
+            int depth = 5, string entityId = null)
         {
-            var go = GameObjectFinder.Find(name, instanceId, path);
+            var go = GameObjectFinder.Find(name, instanceId, path, entityId: entityId);
             if (go == null)
-                return new { error = $"GameObject not found: {name ?? path}" };
+                return new { error = $"GameObject not found: {name ?? path ?? entityId}" };
 
             var doc = go.GetComponent<UIDocument>();
             if (doc == null)
@@ -2330,7 +2337,7 @@ public class {className} : MonoBehaviour
             bool setPanelRenderMode = true,
             string parentName = null,
             int parentInstanceId = 0,
-            string parentPath = null)
+            string parentPath = null, string parentEntityId = null)
         {
 #if !UNITY_6000_2_OR_NEWER
             return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitk_create_document" });
@@ -2352,11 +2359,11 @@ public class {className} : MonoBehaviour
             }
 
             GameObject parent = null;
-            if (!string.IsNullOrEmpty(parentName) || parentInstanceId != 0 || !string.IsNullOrEmpty(parentPath))
+            if (!string.IsNullOrEmpty(parentName) || parentInstanceId != 0 || !string.IsNullOrEmpty(parentPath) || UnityObjectIdUtility.IsGivenEntityId(parentEntityId))
             {
-                parent = GameObjectFinder.Find(parentName, parentInstanceId, parentPath);
+                parent = GameObjectFinder.Find(parentName, parentInstanceId, parentPath, entityId: parentEntityId);
                 if (parent == null)
-                    return new { error = $"Parent not found: {parentName ?? parentPath}" };
+                    return new { error = $"Parent not found: {parentName ?? parentPath ?? parentEntityId}" };
             }
 
             var go = new GameObject(name);
@@ -2436,14 +2443,14 @@ public class {className} : MonoBehaviour
             RequiresInput = new[] { "gameObject" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object UitkWorldspacePanelGet(string name = null, int instanceId = 0, string path = null)
+        public static object UitkWorldspacePanelGet(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
 #if !UNITY_6000_2_OR_NEWER
             return RequiresUnity("6000.2", "world-space UI Toolkit panels", new[] { "uitk_list_documents" });
 #else
-            var go = GameObjectFinder.Find(name, instanceId, path);
+            var go = GameObjectFinder.Find(name, instanceId, path, entityId: entityId);
             if (go == null)
-                return new { error = $"GameObject not found: {name ?? path}" };
+                return new { error = $"GameObject not found: {name ?? path ?? entityId}" };
 
             Component panel = null;
             string componentUsed = null;

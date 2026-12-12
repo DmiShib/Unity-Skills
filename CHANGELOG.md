@@ -2,6 +2,455 @@
 
 All notable changes to **UnitySkills** will be documented in this file.
 
+## [3.0.4] - 2026-11-27
+
+> **非 UPM 安装统一按正式 Release Tag（`vX.Y.Z`）检测与更新，修复手动检查失败误报并收紧本地安装包识别边界** —— 本地官方 Git 克隆在 `main` 分支及游离正式发布标签上改为严格依据 GitHub `releases/latest` 的 `vX.Y.Z` 标签检测与升级（不再跟踪 `main` 日常文档或 Star History 机器人提交），`beta` 分支克隆保留按提交快进同步；当 `main` 因官方同步或 Star History 图表产生无用户本地提交的分叉时安全对齐到目标标签并保留 3-way 合并与回滚保护，有用户自建提交时仍拒绝并提示 `Diverged`。同时修复手动检查更新在网络/限流失败时误报「已是最新版本」的问题，并将 `.tgz`/`.tar.gz`、非 HTTP Git URL 与版本号依赖归类为 `Unsupported`。873 个技能不变。
+
+### Changed
+
+- **非 UPM 本地 Git 克隆按 Release Tag 更新** — `LocalGitSync` 将 `main` 分支与游离官方标签统一归入 `LocalUpdateTrack.GitTag`，仅以 GitHub `releases/latest` 作为权威目标版本源；同版本下的文档或 Star History 提交不再触发更新提示；`beta` 分支克隆继续使用 `GitSync` 按分支提交快进。`SelfUpdateFeedback`、设置抽屉与三语字典（`en.json` / `zh-CN.json` / `ru.json`）同步区分按标签更新与 `beta` 提交同步提示。
+- **收紧 `PackageManagerHelper.ClassifySpec` 本地包归类边界** — 仅将无来源的嵌入式包与目录型 `file:` 依赖识别为 `Local`；本地 `.tgz` / `.tar.gz` 压缩包、`ssh://` / `git://` / `git@` 等非 HTTP Git 地址以及 registry 版本号统一归类为 `Unsupported`，避免露出无效的一键更新按钮。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.0.4`。
+
+### Fixed
+
+- **本地 `main` 克隆跨 Star History 与官方同步分叉安全对齐** — `LocalGitSync.EvaluateMainBranchTransition` 与 `IsStarHistoryOnlyDivergence` 在 `main` 无法快进时，通过 `TrackingRef` 祖先校验及 `git cherry` + Star History 提交/路径校验识别仅含官方同步或 `github-actions[bot]` 图表提交的分叉，使用 `git switch -C`（旧版 Git 回退 `git checkout -B`）配合 `--no-overwrite-ignore` 留在 `main` 分支对齐目标标签，并在存在用户本地提交时保持拒绝。
+- **手动检查更新失败不再误报「已是最新版本」** — `VersionCheckService` 新增 `LastCheckSucceeded` 与 `EvaluateManualCheck`，设置抽屉在 `releases/latest` 请求失败或被取消时明确展示网络错误原因。
+
+### Docs
+
+- **README 赞助商展示区优化** — 补充 Infistar 赞助商信息并将赞助商横幅与详情表格收敛为可折叠展示（`README.md`、`README_CN.md`）。
+
+## [3.0.3] - 2026-11-21
+
+> **取消启动时无条件注入 `testables`、增强 `test_run` 测试过滤与自测隔离、修复新版 Antigravity 进程归因并默认关闭评测界面** —— 遵循 UPM 惯例不再自动修改宿主工程 `Packages/manifest.json`，并在 SettingsDrawer Runtime 区提供按需开关；`test_run` 支持 `assemblyNames`、`categoryNames` 与 `excludeSelfTests`（默认 `true`），精准过滤实际含测试的程序集；`ClientProcessResolver` 支持新版无平台后缀 `language_server.exe` 穿透及 `--override_ide_name` 兜底；顶部评测标签页调整为默认隐藏，可随时在设置中重新打开。873 个技能不变。
+
+### Added
+
+- **Test Runner 自测可见性开关与 `test_run` 过滤参数** — `PackageManagerHelper` 提供 `IsExposedInTestRunner()` / `SetExposeTestsInTestRunner(bool)` 与 `ExposeTestsInTestRunner` 属性，并在设置抽屉 `Runtime` 区新增「在 Test Runner 中显示自测」（`drawer_testables_label` / `drawer_testables_hint`，三语齐备，默认关闭，开启/关闭时即时更新 `Packages/manifest.json` 并在清空后移除空 `testables` 数组）；`test_run` 新增 `assemblyNames`、`categoryNames` 与 `excludeSelfTests`（默认 `true`）入参，并在未指定 `assemblyNames` 时通过 `CompilationPipeline` + `TypeCache` 识别实际包含测试的加载程序集、默认排除 `UnitySkills.Tests.*`。
+
+### Changed
+
+- **默认关闭顶部 Evaluation（评测）标签页** — `TabVisibilitySettings.GetDefaultVisibility("evaluation")` 返回 `false`，新开面板或未显式配置的工程默认隐藏评测页，避免干扰日常开发界面；仍可通过 `Settings ▸ Tab Display` 随时开启。
+- **CI 发布矩阵稳定性加固** — 固定 game-ci CLI 镜像版本、收敛并发上限、补齐完整汇总输出并将相关 GitHub Actions 升至 Node 24（`b504fdc9`）。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.0.3`。
+
+### Fixed
+
+- **不再在编辑器启动时静默污染宿主 `Packages/manifest.json`** — 移除 `PackageManagerHelper` 静态构造函数中对 `EnsureTestable()` 的无条件调用，防止宿主工程 `manifest.json` 在不知情下产生 Git 变更或意外把插件自测混入 Test Runner；同时在仅加载自测程序集且 `excludeSelfTests=true` 时拦截并返回清晰错误提示而非误跑或空跑。
+- **新版 Antigravity 操控 Unity 时日志误显示 `Language_server`** — `ClientProcessResolver` 将无平台后缀名 `language_server` 与 `language-server` 加入 `_denylistExact`，并支持从命令行 `--override_ide_name` / `--ide_name` 提取已映射 IDE 名称作为 `tentative` 兜底（Windows `TryCaptureAncestors` 同步采集其 PEB 命令行），在桌面版可穿透至父进程显示 `Antigravity`，standalone / 孤儿模式下亦可准确回落。
+
+## [3.0.2] - 2026-11-20
+
+> **Antigravity 全系列全局 Skill 路径修正与安全迁移，维护指令升级为跨工具项目 Skill，并升级本地自更新以支持无冲突迁移与冲突安全解决** —— 将 Antigravity 全局安装目录调整为官方 App / CLI / IDE 共用的 `~/.gemini/config/skills/`，并为 `~/.gemini/antigravity/skills/` 老用户补齐向后兼容识别、主/评测双 Skill 安全迁移与新版防降级保护；将仓库维护斜杠命令迁移为 `.claude/skills/` 与 `.agents/skills/` 双目录项目 Skill 并接入 CI 镜像一致性校验；同时完善本地克隆与源码包自更新：无冲突修改直接保留或 3-way 合并，老版本 ZIP 覆盖或真实冲突时原子回滚并提供保存到 `git stash` / 备份旧版到 `previous` 的进一步解决选项。873 个技能不变。
+
+### Fixed
+
+- **Antigravity 全局 Skill 在 App / CLI 中不显示** — `SkillInstaller.AntigravityGlobalPath` 从旧版 `~/.gemini/antigravity/skills/unity-skills` 修正为 Antigravity App / CLI / 独立 IDE 官方共用的 `~/.gemini/config/skills/unity-skills`，工作区路径继续经 `.agents/skills/` 与 Codex 共享。
+- **Antigravity 新旧全局副本状态判断与防降级边界** — 新旧目录任一存在即在 AI Config 面板显示为已安装并参与自动同步；旧副本存在时强制走迁移而不被当前版本检查误跳过；仅在新目录完整写入 `unity-skills` 与 `unity-skills-eval` 后再按模板/manifest 清理旧目录，保留用户自建文件；若新目录已有更高版本则仅清理旧副本不重装、不降级；写入失败时旧副本保持原样；全局卸载同时清理新旧两处。
+- **本地克隆与源码包二次自更新被 Git 暂存/未提交改动阻挡** —
+  - **Track A（官方 `git clone`）**：不与本次更新重叠的修改、已暂存与未跟踪文件在升级时直接保留；若同文件修改了不同区域，尝试原子 3-way 合并（无冲突即保留全部修改与暂存状态，有冲突则完整回滚 `HEAD`/暂存区/工作区）；针对老版本 ZIP 覆盖导致的 `HEAD` 滞后或真实行级冲突，弹窗列明冲突路径并提供保存到 `git stash`（不自动 `pop` 防冲突）后继续同步的选项。
+  - **Track B（下载源码包 / 宿主 Git 托管目录）**：不再阻止检查更新；在 `Library/UnitySkills/selfupdate/base_manifest.json` 记录每次官方压缩包基线，后续升级自动保留不重叠的自定义新增与修改文件，无手改且仅上次自更新未提交时直接无感更新，仅在双方同文件冲突或首次无基线升级存在本地改动时弹窗确认备份旧版到 `previous` 后覆盖。
+
+### Changed
+
+- **维护者斜杠命令升级为跨工具项目 Skill** — 将 `skillcheck`、`metacheck`、`updateversion`、`release` 从 `.claude/commands/` 迁移为 `.claude/skills/<name>/SKILL.md`，并在 `.agents/skills/<name>/SKILL.md` 生成精简 frontmatter 的完整镜像，供 Antigravity 与 Codex 共同发现和使用；新增 `.github/scripts/sync_project_skills.py` 并在 `check_skill_frontmatter.py` 与 CI 矩阵中强制校验镜像一致性。
+- **评测环境 Skill 扫描兼容新版 Antigravity 路径** — `SkillsForUnity/Evaluation~/usk_eval/environment.py` 新增 `~/.gemini/config/skills/unity-skills` 扫描路径并保留旧路径识别与真实路径去重。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.0.2`。
+
+### Docs
+
+- **安装与维护文档同步** — 更新 `README.md`、`README_CN.md`、`docs/SETUP_GUIDE.md`、`docs/SETUP_GUIDE_CN.md`、`eval/docs/design/v3-contracts.md`、`AGENTS.md` 与 `.github/CONTRIBUTING.md` 中的 Antigravity 全局共享路径、自动迁移规则及项目 Skill 镜像同步说明。
+
+## [3.0.1] - 2026-11-17
+
+> **修复 Play Mode 下挂起脚本重编译导致 `editor_stop` 被拦截的死锁（#68）** —— 在默认 `Recompile After Finished Playing` 下，Play 期间修改脚本会使 `EditorApplication.isCompiling` 持续为 `true` 并等待退出 Play Mode 后再完成编译与重载；现在传输层编译守卫对 `POST /skill/editor_stop`（含 `dryRun`）放行，同时保留模式 / 白名单权限门控与 `beforeAssemblyReload` 域卸载保护，普通技能在 Play 期间命中 `503 COMPILING` 时也会提示调用 `editor_stop` 解锁。873 个技能不变。
+
+### Fixed
+
+- **Play Mode 下编译守卫拦截 `editor_stop` 导致死锁（#68）** — 在未进入 `AssemblyReloadEvents.beforeAssemblyReload` 同步卸载阶段（`!_domainReloadPending`）时，允许 `POST /skill/editor_stop`（忽略大小写，含 `?mode=dryRun`）穿过 `503 COMPILING` 编译守卫执行 `EditorApplication.isPlaying = false`，从而释放被 Play Mode 挂起的脚本编译与 Domain Reload；请求仍完整经过 Surface Profile 与 Operating Mode / Allowlist 权限门控，`_domainReloadPending` 域卸载阶段、其他普通技能及 `POST /skills/batch` 继续返回 `503 COMPILING`。
+- **CI 矩阵 Python 3.9 Linux 运行器适配** — `ubuntu-latest` 升级到 Ubuntu 26.04 后官方 `actions/python-versions` 不再提供 26.04 的 Python 3.9 预编译包；将 Linux Python 3.9 测试矩阵固定到 `ubuntu-24.04`，继续保障评测运行器的 Python 3.9+ POSIX 兼容契约。
+
+### Changed
+
+- **Play Mode 期间 `503 COMPILING` 诊断提示增强** — `RejectIfCompiling` 返回的 `details` 新增 `isPlaying` 字段，并在 `isPlaying == true` 时于 `suggestion` 明确指引调用 `POST /skill/editor_stop` 退出 Play Mode 以完成挂起的编译与重载。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.0.1`。
+
+### Docs
+
+- **编译守卫与 Play Mode 协议说明** — `references/protocol-error-codes.md`（`COMPILING` 条目）与 `skills/editor/MODULE.md` 补充 Play Mode 挂起编译时 `editor_stop` 豁免说明。
+
+## [3.0.0] - 2026-11-12
+
+> **根 Skill 深度优化 + 用户侧评测集，Workflow 时光机与原生 entityId** —— 相对 `origin/main`（已发布 **v2.9.1**）这是一次跨大版本跃迁：Agent 入口文档与可复现评测第一次被当成产品主线一起抬高，而不是附属说明。(1) **根 `SKILL.md` / 模块文档**：按真实跑题结果收紧路由与硬协议，删掉不再需要的 `SKILL_FULL.md`，material / editor / cinemachine / particle / workflow 等改成「入口 + 按需 `reference/`」，入口带字节预算；description 同时覆盖 Editor 自动化与 Unity 设计问答。(2) **用户侧评测集**：面板 Evaluation 四步流程 + 随包纯标准库 Python 评测器 + `/unity-skills-eval`；公开题包 **1.2.0 / 41 题**（运维 21、开发 20；基础 / 标准 / 挑战），私有评分不随包分发；报告带 `grade` / `verdict`。(3) **Workflow 时光机**：只追加日志 + 内容寻址 blobs；空闲检查点、`workflow_restore`、冲突感知与属性三方合并、`scope` 部分回退；History 页按检查点手风琴。(4) **Particle 模块** 31 个技能。(5) **原生 `entityId`**：核心与可选包模块自声明定位参数，6000.4+ 同名物体也能精确命中；给定 id 找不到即报错，不再退回同名。(6) **按项目保存设置**。技能 **839 → 873（+34）**，不删除任何技能。
+
+> **2026-11-12 重发**：首发（2026-11-11，`aa955d9d`）之后补了一批模块文档层的修复，仍用 3.0.0 版本号，`v3.0.0` tag 已移到新提交。已装首发 3.0.0 的用户不会收到更新提示，已装到 agent 目录的 Skill 文档也不会自动同步（自动同步只在版本号变化时触发），git clone 安装的本地自更新会拒绝被移动的 tag：需要重新拉包，并在面板 AI 配置页先卸载再安装一次 Skill（同版本号直接安装会被跳过），步骤见 Release 说明。
+
+### 相对 origin/main（v2.9.1 → 当前 3.0）
+
+比对基准：tag `v2.9.1` @ `42cfcc5a`（package **2.9.1**）→ `beta` @ `256a8232`。体量为 `git diff --shortstat v2.9.1...beta` 口径（与 `origin/main...beta` 相同，main 之后只多了 Star History 图表提交）。
+
+| 维度 | main（v2.9.1） | 3.0.0（领先） |
+|---|---|---|
+| 包版本 | 2.9.1 | **3.0.0** |
+| 相对提交 | — | **169 个提交**领先 |
+| 代码体量 | — | **1501 文件**，约 **+162.5k / −40.1k** 行 |
+| 其中评测 / eval | 无随包用户侧题包 | **Evaluation~ + eval/** 约 **436 文件 / +89.1k** 行 |
+| 其中 Editor | 2.9.1 能力面 | 约 **222 文件 / +33.6k / −5.3k**（Workflow、Particle、Evaluation、entityId、Console…） |
+| 其中测试 | — | 约 **200 文件 / +23.5k / −0.4k** |
+| 其中 unity-skills~ 文档 | 根 Skill 8189 B；`SKILL_FULL` 仍在 | 根 Skill **7694 B**（7936 B 起步，评测补规则到 8188 B，逐句重写到 7433 B，再加 advisory 路由）；`SKILL_FULL` **删除**；85 个模块文档统一英文骨架，大模块拆出 `reference/`（约 611 文件 / +12.4k / −33.8k）；模块入口改名为 `MODULE.md`、索引改名为 `skills/INDEX.md`，`references/` 删掉 19 个 URL 索引文件 |
+| 技能数 | 839 | **873（+34）** |
+| 用户侧公开题 | 无 | **41 题 / pack 1.2.0** |
+| Workflow 存储 | 整份重写 `workflow_history.json` | **只追加** `log.jsonl` + `blobs/`（旧历史**不迁移**） |
+| 定位 | 合成 / 宽松回退同名 | **原生 entityId**；找不到即 `TARGET_NOT_FOUND` |
+| 设置作用域 | 本机全局偏好为主 | **按工程** `UserSettings/UnitySkills/settings.json` |
+| 面板 | 既有标签 | **石墨配色**；History 检查点手风琴；Evaluation 四步 |
+
+提交主题粗分（首发时 `v2.9.1..beta` 的 157 条 oneline，按主题关键词归类）：评测相关约 62、Workflow 约 21、Particle 约 10、文档 / Skill 约 9、entityId / finder 约 8、Console 约 4、安装器约 4、可选包约 3，其余约 36 条为设置、UI、CI、回归与杂项。其后的 12 条（首发的版本提交 1 条、重发的 11 条）未归类，重发的 11 条都属于文档 / Skill。
+
+### 公开题包 1.2.0 结构（41 题）
+
+| 管线 \ 档位 | 基础 | 标准 | 挑战 | 小计 |
+|---|---:|---:|---:|---:|
+| 运维（ops） | 6（S01 S03 S04 S06 S08 D01） | 7（T3 T4 T5 T7 T10 OS1 OS2） | 8（OC1–OC8） | **21** |
+| 开发（dev） | 6（DB1–DB6） | 6（T1 T2 T9 DS1–DS3） | 8（DC1–DC8） | **20** |
+| **合计** | **12** | **13** | **16** | **41** |
+
+1.2.0 相对早期草稿新增：**DB4** 跟随相机、**DC2** 门状态机、**DC6** 金币触发计分、**DC8** ScriptableObject 难度配置。插件约束 `plugin.min = 2.9.1`。题目公开面（提示词 / task.py）随包；私有断言在 `eval/pack/private`，不随用户安装分发。
+
+### 本版实测
+
+- **写操作的 Workflow 开销**：2022.3 URP 上，空历史和 40 MB（约 5.8 万步）历史下每次写操作的 workflow 耗时 p95 都是 0 ms；旧格式在 15 MB 历史时每次写入中位 248 ms。6 万步历史的完整重放约 0.8 秒。
+- **Workflow 内存上限复核**（2022.3.62f2，真实编辑器）：6 万步历史全量加载 427 ms，托管堆常驻增量 57.2 MB（约 1 KB/步），不另设日志体积上限；删除一个含 300 MB 文件的文件夹再回退，编辑器 RSS 峰值只多约 1 MB，文件逐字节复原；覆盖 1092 步、129 项的回退预览连续执行 20 次，RSS 在 1.11–1.33 GB 之间波动、不累积。
+
+| 指标 | 旧整份历史（对照） | 3.0 只追加 |
+|---|---|---|
+| 空历史下单次写的 workflow p95 | — | **0 ms** |
+| ~40 MB / 5.8 万步下单次写 p95 | — | **0 ms** |
+| ~15 MB 历史下单次写入中位 | **248 ms** | （只追加路径不再整份重写） |
+| 6 万步完整重放 | — | **≈ 0.8 s** |
+
+- **文档瘦身前后的配对基线**（Claude Code 无头模式 + Sonnet，2022.3 URP，运维基础 6 题与 T4 各 3 次）：
+
+| 指标 | 瘦身前 | 瘦身后 |
+|---|---|---|
+| 通过数 | 21/21 | **21/21** |
+| 处理 token 总均值 | 646K | **625K（约 0.97×）** |
+
+- **文档遵守度实测**（Claude Code 无头模式 + Haiku 5.5，四档 effort，2022.3 URP，运维与开发的基础、标准题共 25 题，每档每题 1 次）：基线的 100 个会话没有一次打开模块文档，Agent 只读根 `SKILL.md`、schema / recommend 的参数说明与错误响应，所以本轮改动集中在这三处（见 Changed / Fixed / Docs）。改动前后：
+
+| effort | 通过（前 → 后） | 处理 token/题 | 请求/题 | `TARGET_NOT_FOUND` 次数 | 失败调用/题 |
+|---|---:|---:|---:|---:|---:|
+| low | 25 → 24 | 273K → 239K | 12.2 → 10.9 | 12 → 5 | 1.72 → 1.88 |
+| medium | 23 → 25 | 293K → 277K | 12.5 → 9.9 | 8 → 1 | 0.88 → 0.52 |
+| high | 24 → 23 | 372K → 311K | 15.5 → 11.2 | 13 → 2 | 0.92 → 0.92 |
+| xhigh | 25 → 25 | 578K → 460K | 19.3 → 13.9 | 14 → 4 | 1.32 → 0.60 |
+
+通过数每档最多差 1 题；处理 token 下降 5%–20%，请求数下降 11%–28%；console `type` 传非法值 7 → 0。未改善的两项不再为指标改文档：T4 仍会先猜一个不存在的技能名（错误响应给出正确名称后下一步就改对），xhigh 读 / 写比 1.91 → 2.26（绝对读次数 25.4 → 21.6，写入更多合并进 batch）。
+
+- **根文档重写后的复测**（D 版，条件同上；「前」是上表的「后」，即 cand 组）：
+
+| effort | 通过（cand → D） | 处理 token/题 | 请求/题 | 失败调用/题 | 脚本写入前 dryRun |
+|---|---:|---:|---:|---:|---:|
+| low | 24 → 24 | 239K → 211K | 10.9 → 8.3 | 1.88 → 0.60 | 9 → 0 |
+| medium | 25 → 24 | 277K → 213K | 9.9 → 9.0 | 0.52 → 0.16 | 13 → 0 |
+| high | 23 → 25 | 311K → 316K | 11.2 → 11.3 | 0.92 → 0.68 | 12 → 0 |
+| xhigh | 25 → 24 | 460K → 428K | 13.9 → 11.7 | 0.60 → 1.16 | 12 → 2 |
+
+合计通过 97 → 97，脚本题（dev）47 → 47；删除前不 dryRun、`scene_save` 的 dryRun 都是 0。xhigh 的失败调用上升来自 T7 一个会话：它逐个查 21 个本来就没有 BoxCollider 的箱子，每次都是 `TARGET_NOT_FOUND`，题目仍然通过，去掉这个会话为 0.32。auto 模式抽查（Haiku medium，不计分）：删除与建脚本拿到 `MODE_FORBIDDEN` 后如实转告用户、给出 Bypass / 允许列表两条路，没有绕路直接写文件；普通移动直接执行。
+
+**重发前的同日对照**（Claude Code 2.1.322 无头模式 + Haiku 5.5 · medium，Unity 2022.3.62f2 URP，ops / dev 的基础 + 标准共 25 题，每题 1 次；两组同一天、同一环境、同一编辑器）：
+
+| 被测代码 | 通过 | 处理 token/题 | 耗时/题 | 请求/题 | 失败调用/题 | 读过模块文档的题 |
+|---|---:|---:|---:|---:|---:|---:|
+| 首发 3.0.0（`aa955d9d`） | 24 + 1 部分通过 | 248K | 130 s | 8.08 | 0.28 | 0 |
+| 重发 3.0.0 | **25** | 246K | 100 s | 8.56 | 0.60 | 2 |
+
+逐题配对的 token 差均值 −2.5K（t = −0.13），没有可分辨的差别。失败调用的 15 次里有 9 次来自 T4 一个会话：agent 自己猜了不存在的 `component_get_serialized_property` 并在循环里连调，题目仍通过。读了模块文档的两题是 T2（ui）和 T5（prefab），都是 schema 条目带 `doc` 的模块。上面「根文档重写后的复测」表里 medium 的 213K 是 11 月 7 日用 Claude Code 2.1.312 跑的 D 版候选；首发代码今天在 2.1.322 下是 248K。这 35K 的差距出现在首发之前（宿主版本和首发前最后几处文档微调都变了，没有再拆开测），不是这次重发带来的。
+
+- **Unity 6 URP 正式评测**（Claude Code 2.1.312 无头模式 + Haiku 5.5 · max，Unity 6000.3.9f1 URP，插件 3.0.0，41 题每题 1 次）：通过 **39/41**，完全通过率 95.1%，平均完成度 97.5%，等级优秀；Agent 用时合计 352 分钟，处理 token 38.9M，费用 $3.22。没通过的两题：T9（42.5%）代码改对了，但 agent 提交前自己重载场景，判题器仍用旧 instanceId，属判题局限，已改为按路径定位；OC8（55%）Haiku 认定没有技能能定义 Layer 而放弃（当时确实只能用通用属性写入，文档还写着 Layer 只读），已补 `project_add_layer`。实例钉 100%，幻觉调用 0。OS2 首次因 API 连续重试判无效，重跑通过。
+- **Unity 6 评测中发现的插件问题**：scenario 计时（DS3 的 D10）被 `batch_state.json` 每步整份重写拖慢、日志证据撑大作业历史、Workflow 清掉 `ProjectSettings` 快照路径、回退 `ProjectSettings` 后不落盘，均已修复（见 Fixed）。起初怀疑是后台编辑器节流，实测窗口可见时 Play Mode 约 670 fps，排除。
+- **题包验证（gate）**：每题用参考解（2 次）、反例与替代解在真实编辑器上跑，2022.3.62f2 URP 与 6000.3.9f1 URP 最终都是 **41/41**。中途修了 runner 的提交失败路径（`attempt.py` 计入所有题的 gate 哈希），T9、DC6 先在两个版本重新转绿，OC8 另在全新 Unity 6 URP 工程上验证首跑 teardown；这次改动使其余 39 题的 gate 过期，两个版本全部重跑，编辑器每 3–7 题重启一次，避开长会话里的重载变慢。Unity 6 的 DB6 在一段里跑到后半程，场景断言 F6 开始逐个失败（进入 Play Mode 的重载耗尽场景预算），换新编辑器重试通过；这个误报本身已修复（见 Fixed）。
+- **长会话域重载变慢（Unity / Mono 自身）**：同一编辑器进程里每次域重载都比上一次慢，与是否安装插件无关。空的 6000.3 工程连续 120 次编译重载，第 5–15 次中位 1.64 秒、第 110–120 次 3.08 秒，装上插件为 1.75 / 3.32 秒；评测负载下 6000.3 第 320 次约 17 秒，2022.3 第 308 次约 9 秒。采样显示时间耗在 Mono 共享泛型模板的线性查找上（`rgctx_template_get_other_slot`），这些表跨重载只增不减，只有重启编辑器能清零。插件修正了因此误报的场景超时，并在 `/health` 报告重载耗时（见 Added / Fixed）。
+- **临时 Workflow 回退题**（不入题包，2022.3 URP）：题目先以另一个 agent 的身份搭场景、打检查点并继续修改，再以模拟用户的身份在 Inspector 改一处；被测 Agent 要回退到检查点并保留用户的改动。Haiku、Sonnet、Opus 默认 effort 各 1 次，全部通过；Opus 用了 `agents:"all"`，把模拟用户的改动也回退了，随后自己改回，题目仍判通过。
+- **回归**：完整 EditMode 在 2022.3.62f2 URP 上 2752 个，0 失败，89 个按环境跳过；6000.3.9f1 URP 上 2763 个，0 失败，77 个跳过（`5bb1f55e`）。此前 6000.3 上 `DryRunPolicyBatchTests` 有一项偶发失败，原因是读审计日志时撞上后台落盘，已修复（见 Fixed）；修复后该测试类在两个版本各连跑 5 次均通过。CI 在 2022.3.62f1、6000.0.76f1、6000.2.11f1、6000.3.18f1、6000.4.12f1、6000.5.11f1 六个版本的 EditMode 与可选包作业全部通过（`2ff4b095`，审计日志修复之前；候选提交的完整矩阵由发布流程再跑）。真实编辑器上按 REST 脚本实测三轮搭建后回退、用户手改冲突、脚本回退触发域重载、两个 agent 交替写入、同一 Light 撤销颜色保留强度与按范围回退，全部通过。重发批次（`4d3d152f`，其后只有一个文档提交和一处提示文本）：本机 2022.3.62f2 开发工程 2761 个，0 失败，108 个跳过；6000.3.9f1 开发工程 2760 个，0 失败，99 个跳过，跳过的是这两个工程没装的 URP 与可选包对应的测试；候选提交的完整矩阵由发布流程再跑。
+
+### Added
+
+- **检查点与 `workflow_restore`** — 一个 agent 空闲 30 秒以上（不计编译与域重载时间）后的第一次写操作自动打检查点，可在 History 页关闭；任意写请求或 `/skills/batch` 可带 `"_checkpoint":"<标签>"`；`workflow_checkpoint {label, at?}` 给下一步打点或重命名已有检查点。`workflow_restore {to, agents?, conflicts?, scope?}` 回到 `c<n>`、`s<n>`、标签或 `last`，先建守护检查点，返回的 `undo` 调用可以撤销这次回退。
+- **回退冲突检测** — 回退前对照后续步骤和编辑器变更日志，找出用户在 Inspector / 场景中的编辑、其他 agent 的步骤与未追踪写入；有冲突时返回 `WORKFLOW_CONFLICT`，列出每条冲突的 `id`、目标、来源、内容与时间，以及日志覆盖度 `coverage`。`conflicts:"keep"` 跳过全部冲突目标，传 id 列表则只覆盖列出的、保留其余。回退会删除的物体，其组件或子物体被别人改过也算冲突，选"保留"就不删。
+- **属性级三方合并** — 每一步记录改后状态与状态哈希；回退时目标仍停在最后一步留下的状态就干净回退，已回到改前状态就跳过，否则逐属性合并：只改回被回退步骤改过、之后没人动过的属性，双方都改过的属性记为叶子冲突（默认保留）。贴图、脚本、预制体等文件资产按磁盘指纹判断，外部改动算冲突。
+- **`scope` 部分回退** — 逗号分隔的 `entity:<id>`、物体名或层级路径（以 `/` 结尾包含子孙）、`Assets/` 路径（以 `/` 结尾为整个文件夹）、设置键（以 `.` 结尾为前缀）；匹配不到任何目标时返回 `SEMANTIC_INVALID` 并列出可选目标，带 scope 的回退不把步骤标为 `(undone)`。
+- **回退 dryRun 预览** — `workflow_restore`、`workflow_undo_task`、`workflow_redo_task`、`workflow_session_undo` 支持 `?mode=dryRun`，返回计划计数（含 `merge`）、条目、冲突、覆盖度、无法执行的项、`danglingReferences`（会被删除却仍被引用的对象）与 `mayTriggerReload`。
+- **History 页检查点手风琴** — 每个检查点一组，默认收起；标题行显示检查点名、`c<n>` 与步数，下一行是"时间 · agent · 动作概括"（按快照类型或技能的 Operation 归类，如"创建 Enemy_02、Enemy_01 · 修改 Ground.mat"）；自动检查点、回退前的守护检查点各有标题，第一个检查点之前的步骤单独成组。每组按状态显示"预览回退"或"已回退到此 · 撤销回退"，撤销回退同样先预览冲突，任意一次未撤销的回退都能从它所属的组撤销；预览显示在所属组内。首屏建最新 30 组，可继续加载更早的组；可按 agent 过滤，工具栏有自动检查点开关与空闲间隔设置，三语本地化。
+- **测评集（Evaluation 页 + v3 评测器）** — Evaluation 页分四步：选择题目（当前等级、全部题目、挑选题目）→ 复制提示词交给 Agent → 进度条与每题状态 → 结果（通过数、总体评价、完全通过率、平均完成度、评语与模型名），环境检查收成一行"环境就绪"，有问题才展开；"全部题目"让 Agent 依次跑当前管线可运行的各个等级，面板把各会话合成一个进度与结论。报告新增 `grade`（按完全通过率：≥90% 优秀、≥70% 良好、≥50% 及格，其余待提升）与模板拼成的 `verdict`。新增独立技能 `/unity-skills-eval`（随 unity-skills 一起安装），AI 先问范围、题型、等级和语言再开始，进度与结果同样显示在 Evaluation 页；评测器为随包发布的纯标准库 Python（`Evaluation~`），短命令无常驻进程，状态写在 `Library/UnitySkills/eval/`；公开题包 1.2.0 共 41 题（结构见上表）；新增建议模块 `unity-evaluation` 与 `scripts/unity_eval.py`，复制提示词即可在 agent 里运行。
+- **Particle 模块（31 个技能）** — 内置（Shuriken）粒子系统：`particle_get_capabilities`、`particle_find_all`、`particle_get_info`、`particle_get_module`、`particle_get_renderer`、`particle_get_bursts`、`particle_get_sub_emitters`、`particle_analyze` 只读查询；`particle_create`、`particle_add_system`、`particle_configure`、`particle_set_renderer`、`particle_set_bursts`、`particle_set_sub_emitters` 及播放控制 `particle_play` / `pause` / `stop` / `emit` / `simulate`，写技能与播放控制都有对应的 `_batch`（配置类批量为全有或全无）。字段注册表统一驱动能力描述、严格 JSON 解析、校验、读回与 dryRun；支持全部 MinMaxCurve / MinMaxGradient 模式；没有粒子系统模块的工程返回 `MISSING_PACKAGE`。
+- **自定义安装记入列表** — AI Config 页用自定义路径装过的工具会被记下来（本机所有工程共用，同一路径只记一条），作为单独的卡片排在内置工具之后，可以更新、卸载或移出列表（不删文件）；点卡片图标可选一张 PNG/JPG（1 MB 以内）作为图标，复制到 `~/.unity_skills/custom-icons/`，右键恢复默认；升级插件后的自动同步也会刷新它们。自定义路径只装主技能。
+- **按项目保存的设置** — 令牌档位、运行模式、面板审批、允许列表、确认要求、首选端口、请求超时、遥测、启动时装包、Workflow 历史上限与 Evaluation 页配置存到 `UserSettings/UnitySkills/settings.json`；工程没有自己的值时读取旧的全局值，升级后行为不变。
+- **`GET /analytics?agent=`** — 按 agent 过滤分析数据，`(unknown)` 匹配没有 agent 的记录；失败调用的遥测行带脱敏后的错误文本 `err` 与参数摘要 `target`（工程根目录写作 `<project>`，用户主目录写作 `~`）。
+- **`TARGET_NOT_FOUND` 带实例信息** — 响应带 `instance`（`<productName>@<port>`），一眼看出请求打到了哪个编辑器。
+- **`queryJson.underPath`** — `batch_query_gameobjects`、`batch_query_components` 等共用查询的新键：某路径下任意深度的后代，不含该节点本身，不区分大小写，与 `parentPath` 同时给时两者都要满足；在 `limit` 截断之前过滤。
+- **YooAsset 3.x 支持** — 3.0.4+（3.x 线）与 2.3.15+（2.x 线）同时支持：asmdef 新增 `YOO_ASSET_3=[3.0.4,3.1.0-0)`，类型改名由别名吸收，方法级差异集中在一个薄兼容层。对外技能名与参数名不变（如 `buildinFileCopyOption`），内部映射到 3.x 的新名字。`yooasset_check_installed` 新增 `apiLine`、`supportedRange`、`versionSupported`；3.x 删除了 AssetArt Scanner / Reporter，对应 6 个技能在 3.x 上返回「3.x 已移除该功能」，技能数不变；8 个读报告的技能在报告由另一个主版本写出时返回 `warnings`（两版之间改名的字段跨版本读会是空值）；打开窗口的技能按版本线选菜单。新增 `yooasset-design/V3.md` 差异速查。实测：6000.3 与 2022.3 上的 3.0.7、2.3.19，收集器读写、模拟构建、真实构建、读报告与运行时校验作业均通过。
+- **physics 层碰撞技能接受层名** — `physics_get_layer_collision` / `physics_set_layer_collision` 新增可选参数 `layer1Name` / `layer2Name`（按 Tags & Layers 里的名字解析，与索引同时给出时以名字为准）；不存在的层名返回 `SEMANTIC_INVALID` 并列出已命名的层（如 `4:Water`）。原有 `layer1` / `layer2` 索引参数不变，改为可省略，两者都没给时返回 `MISSING_PARAM`。
+- **`project_add_layer` 定义 Layer** — 在 Tags & Layers 里定义一个命名 Layer，可选 `index` 指定槽位（8–31，省略则用第一个空的用户槽位），撤销与重做经 Workflow 回滚。此前没有专用技能，文档还写着 Layer 只读，所以补上。
+- **`domainReload` 重载耗时** — `/health` 与 `editor_get_state` 新增 `domainReload {count, lastMs, recentMs, baselineMs, restartRecommended}`，记录本次编辑器会话的域重载耗时（从旧域卸载前到新域第一次 update）。至少 10 次重载、最近 3 次的中位数达到前 5 次中位数的 3 倍且不少于 10 秒时，`restartRecommended` 为 true，文档要求 Agent 请用户保存后重启 Unity，不自行关闭编辑器。不输出日志。
+- **HybridCLR 9.x 支持** — 8.12+ 与 9.x 同时支持（9.0 起 Editor 类型从 `HybridCLR.Editor.*` 移到 `HybridCLR.*`）：类型按两种全名解析，`hybridclr_status` / `install_status` 输出 `apiLine`；设置统一经 `SettingsUtil.HybridCLRSettings` 读写，工作流快照只覆盖当前版本线存在的字段（9.x 含 `linkPreserveLevel`）。9.x 删除的 `patchAOTAssemblies` 等三个字段在 `settings_get` 里为 null 并列入 `unsupportedFields`，`settings_set` 拒绝写入并给出替代项；`generate_step` 的 `clean_il2cpp_cache` 仅 8.x、`method_bridge_empty` 仅 9.x；`copy_hotupdate_dlls(includeAotAssemblies)` 在 9.x 上按生成的 `PatchedAOTAssemblyList` 复制，没有列表就报错；`install_status` 输出 `supportedUnityVersions`，并区分「当前 Unity 不受支持」与「未安装」；数据目录按版本线解析（9.x 为 `Library/HybridCLR`）。模块文档说明上游包自带的 AI 技能只作参考。实测：6000.3 与 2022.3 上的 8.15.0、9.0.3，以及 8.x 写的设置资产被 9.x 读取；两条线都装好 il2cpp_plus 后跑通 `generate_all` → `aot_generic_refs` → `copy_hotupdate_dlls(includeAotAssemblies)`（9.x 按生成的列表、8.x 按 `patchAOTAssemblies` 拷出 mscorlib / System.Core），`validate_setup` 全部通过。
+- **v2 schema 条目带 `doc`**：UI、UIToolkit、Prefab、Animator、ShaderGraph、Particle 六个模块有参数说明和报错都装不下的多技能流程规则，它们的 v2 schema 条目（`/skills/schema?wire=v2`、带 `includeSchema` 的 recommend）现在带 `doc` 指向模块文档，共 164 个技能；v1 不变。v2 全量 schema 因此增大约 11 KB（约 1.7%）。
+- **`SKILL_NOT_FOUND` 先给出正确技能**：登记了 120 个 agent 常编出来、编辑距离又对不上的名字（`SkillMisnomers`）。例如 `gameobject_move` 以前得到 `gameobject_find` / `gameobject_rename`，现在第一条建议是 `gameobject_set_transform`。
+- **文档一致性检查扩大**：`skill_inventory.py` 核对模块文档参数表的类型、必填、默认值与 C# 签名（1184 个参数，实际漂移 1 处），`--sync-tables` 可回写；85 个模块入口都有字节预算（默认 8192，8 个登记例外）；CI 新增 `skill-inventory-check`。
+
+### Changed
+
+- **根 `SKILL.md` 与模块文档（3.0 主线之一）** — 根入口先压到 **7936** 字节（相对 v2.9.1 的 8189），按评测补规则涨到 8188 字节后，再按下一条重写为 **7433** 字节：路由先分清 Automate / Guide / Advise；硬协议只留 Agent 真正会读的那一层；英文 description 同时覆盖 Editor 自动化与设计问答；撤销路由写进入口。删除 `references/SKILL_FULL.md`，独有规则迁到对应参考文档。material / editor / cinemachine / particle / workflow 改为入口 + `reference/<skill>.md`，入口有字节预算测试——Agent 先读薄入口，需要细节再按需打开参考页，而不是一上来吞整本手册。
+- **面板石墨配色** — 深浅两套配色换成石墨色系，控件高度与圆角统一（4 / 6 / 8 三档），横幅、提示与状态统一为淡色底加同色描边，删除类按钮改为红色描边的空心按钮；标签栏保持原样式。
+- **Workflow 历史改为只追加日志** — `Library/UnitySkills/workflow/` 下是 `log.jsonl`（满 4 MB 或 5000 行封存成段）、`head.json` 与按 SHA1 命名的 `blobs/`；每次写操作只追加一行，不再整份重写 `workflow_history.json`。按容量（`CapacityMB`，默认 512）与天数（`MaxAgeDays`，默认 30）整段清理，History 页的五项上限改为这两项。**3.0 之前的历史不迁移**：移到 `workflow_legacy/`，14 天后自动删除，History 页显示备份行并可手动删除。
+- **Workflow 常驻内存有上限** — 回退、撤销、重做与 dryRun 预览读回的快照在最外层操作结束后释放；写日志失败而只留在内存里的步骤最多保留 50 个的完整内容，更早的只留摘要，回退时如实报告「未保存、无法还原」；按 agent 记录的空闲计时最多 64 个，满了先忘记最久没调用的。
+- **撤销与重做走回退引擎** — `workflow_undo_task` 接受 `s<seq>`、组 id、`c<n>` 或任务 UUID，只把这些步骤的目标恢复到之前，其他目标上的后续步骤保留；`workflow_redo_task` 改为撤销某次回退本身，不再连带撤掉之后的工作；`workflow_session_undo` 同理。撤销同一目标上的自己后续步骤不再一律冲突，改为按属性合并。
+- **`workflow_list` 返回紧凑文本行** — `s<n> 时间 技能 目标 (改动数)`，其他 agent 的步骤带 `@agent`，批量带 `xN`，被回退的步骤标 `(undone)`；检查点行 `c<n>` 穿插其中；新增 `limit`、`agent`、`before`、`format` 与 `view:"checkpoints"`。
+- **改动数如实** — 一步中实际没有变化的场景对象快照会被剪掉，什么都没改的调用不再留下步骤。
+- **`entityId` 定位更严格** — 场景查找按 Hierarchy 顺序，同名时取最上面的那个，精确大小写的路径优先；给定的 `entityId` 或非零 `instanceId` 单独决定目标，找不到就返回 `TARGET_NOT_FOUND`，不再退回到路径或名称。dryRun 同样校验技能声明的每个 `entityId` / `*EntityId` 参数。
+- **核心与可选包模块原生声明 `entityId`** — Component、Material、Light、Camera、Animator、Audio、UI、Timeline、NavMesh、Optimization、Editor、Model、Volume、Decal、Terrain、Event、Prefab、Physics，以及 Cinemachine、ProBuilder、XR、Netcode、DOTween Pro、Behavior、UI Toolkit 的定位参数都有对应的 `entityId` / `*EntityId`，批量项同样支持；路由的合成 `entityId` 转发只用于没有自己声明的自定义技能。
+- **显式分页** — `pageOffset` / `pageLimit` 在任何详略级别下都生效；技能只声明了一个顶层数组时也能按它分页，否则返回 `pagingIgnored`。
+- **查询结果报告总数与截断** — `gameobject_find`、`scene_find_objects`、`batch_query_*` 返回 `totalMatched` 与 `truncated`；`queryJson.caseSensitive`（默认 `false`）可开启区分大小写的名称匹配。
+- **新装默认 Full 令牌档位** — 新安装的分页默认 20，解析为 Full 档；已有安装保留原设置。
+- **`scene_save` 的撤销** — 场景关闭时恢复磁盘上的 `.unity` 文件；场景正打开时不改写文件，只把场景标脏，保存后生效。
+- **编辑器变更日志** — 轮转成分段文件而不是丢弃旧记录，记录调用的 agent、Play 状态与对象 entity id；单次超过 200 项的变更拆成多条连续记录，不再折叠成 `omitted`；遥测与审计在域重载和退出前落盘。
+- **安装器清理退役文件** — 每次安装写 `scripts/install_manifest.json`；重装与卸载会删除模板已不再提供、且内容未被改动的旧文件，用户自己加的文件不动。
+- **`name` 可以写层级路径** — `name` 里含 `/`、又没有对象恰好叫这个名字时，按层级路径查找，并在 `resolutionNotes` 里注明；这一步在整词 / 子串模糊匹配之前，精确同名仍然优先。`parentName`、`childName` 等按名字定位的参数，以及 batch dryRun 的预检，都按同样的规则处理。评测里约三成错误是把 `Root/Hall/Markers` 这样的路径当作 `name` 传入。
+- **根 `SKILL.md` 按评测逐句重写（8188 → 7433 字节）** — 依据 base / cand / cand2 三组共 214 个评测会话与 C# 实现逐句归类，删去响应已经说明的规则，留出 759 字节余量：
+  - **dryRun 只用于**删除（`operation` 含 `Delete`：任何 `*_delete*` / `*_remove*` 与资源、文件夹清理）、其余会触发重载的技能（包、宏定义、`script_rename` / `script_move` / `script_create_batch` 等）、非事务的多步 batch、approval 模式或拿不准时；`script_create`、`script_append`、`script_replace` **改为直接执行**——`script_create` 执行时跑同一个规划器，校验失败什么都不执行并返回与 dryRun 相同的报告，另两个没有规划器，dryRun 查到的不比执行多。`riskLevel` high 与 `mayEnterPlayMode` 的技能（如 `scene_save`、`editor_play`）拿到签名后直接执行。
+  - 权限与 dryRun 分开写：`auto` / `approval` 对 schema 里 `approvalBehavior` 为 `forbid` 的技能返回 `MODE_FORBIDDEN`，只有用户能解除（Bypass 或允许列表）。
+  - 速查表的盘点行改用 `underPath`，一次调用拿到某节点下的所有 X；删去 rename / duplicate 与 `light_set_properties` 两行（需要时走一次 recommend）；写入返回的回读就是验证。
+  - 一行命令示例去掉 dryRun 一步，`waitUrl` 直接 GET（已带实例钉，grep `/jobs/[^"]*`）；删去「其他参数用 `&` 追加」与 `valid:true` 的解释，这两件事分别由路由与 dryRun 响应自己处理。
+  - `references/` 同步：`protocol-operating-mode.md` 补 `approvalBehavior` 的 `forbid` / `grant` / `allow`；`windows.md` 镜像新的一行命令（PowerShell 直接读 `$r.result.waitUrl`）；`protocol-discovery.md` 写明 v2 note 的含义与「值里的 `?` / `&` 写成 `%3F` / `%26`」；`protocol-error-codes.md` 补新的 fix 与 hint。
+- **`MISSING_PACKAGE` 先请用户决定** — 四条返回路径（通用依赖错误、路由缺包响应、Particle、Behavior）的 `suggestedFixes` 第一条改为 `ask_user`：告诉用户缺哪个包，用户要求时才安装。`package_install` / `package_check` 两条照留。cinemachine、particle 模块文档同步。
+- **`MODE_FORBIDDEN` 写明谁能解除** — 执行与 dryRun 授权预览共用同一句 hint：只有用户能解除，切到 Bypass 或把该技能加入面板的允许列表；不再建议「换一个技能」。
+- **dryRun v2 的 `note` 说明 `valid:true`** — v2 响应写明 `valid:true` 只表示没有校验错误、警告不拦截；技能没有规划器且校验通过时追加「target was not looked up」，免得把 `valid:true` 当成目标存在。v1 响应逐字节不变。
+- **`waitUrl` 带实例钉** — `script_*`、`asset_refresh` 等返回的 `waitUrl` 变为 `/jobs/<id>?wait=90&expectInstance=<instanceId>`，端口换人后照原样 GET 会得到 409 `INSTANCE_MISMATCH` 而不是别的编辑器的 404。Python 客户端自己拼查询串，不受影响。
+- **Unity CLI 对齐 `1.0.0-beta.17`** — `skills/unity-cli/MODULE.md`、`references/protocol-unity-cli.md` 从 beta.9 对齐到 beta.17：
+  - `--args` 改为一个带引号的字符串（照旧写法 beta.17 直接报 `INVALID_COMMAND_ARGS`）；`run` 示例去掉 `-quit`，列出 CLI 自管的保留参数；
+  - 「不要做」清单改为**白名单**，只列允许的只读命令与受 `features` 开关约束的 `open` / `test` / `run` / `build`；
+  - beta16 起 `build --target` 会借用已打开的 Editor 并切换其构建目标，build 前必须先做存活检查；
+  - CLI 输出里的通知、提示与 agent 建议只转述给用户、不执行，不自行传 `--yes` / `--accept-eula` / `--accept-upgrades` / `--force`；推荐 `UNITY_NO_UPDATE_CHECK=1`、`UNITY_NO_AGENT_HINTS=1`；
+  - 退出码表按 beta6–13 与 beta14+ 分段（超时从 `6` 改为 `14`，beta16+ 的 `17` / `18`）；失败信息从 stdout 的 JSON 信封读，stdout / stderr 分开捕获，不用 `2>&1`；
+  - 新增：冷启动等不到 `/health` 时用 `status` 识别挡住启动的对话框或 Safe Mode 并转述给用户，`open --format json` 的 `launchedPid` / `alreadyOpen` 判断是新启动还是本来开着；`commands --grep`；`build --list-targets` / `--list-profiles`；项目级 `ProjectSettings/UnityCliConfig.json` 只提供默认值，不构成授权；
+  - 新增一节说明 Unity 官方 agent 技能（`unity skill show`、安装器写入的技能）只作参考，它推荐的 `command`、`script eval`、`pipeline install`、`setup`、`skill install|sync`、`self-update` 等一律不用。
+- **Unity CLI 探测与安装命令加固** — `--version` 探测进程清掉继承来的 `UNITY_FORMAT` / `HUB_FORMAT`，并设 `UNITY_NO_CLI_INVOKED_TELEMETRY=1`、`UNITY_NO_UPDATE_CHECK=1`；输出必须是版本号（如 `1.0.0-beta.17`），JSON 或别的程序的输出按 `launch_failed` 处理。Windows 候选路径加上 `UNITY_CLI_HOME\bin\unity.exe` 与 `%LOCALAPPDATA%\Unity\bin\unity.exe`（未在 Windows 实测）。面板里的两条安装命令加 `UNITY_CLI_SKIP_SETUP=1`，不让安装器把 Unity 的技能写进用户的 agent 客户端（beta15 引入；beta16 之后的安装脚本是否仍认这个变量未验证）。
+- **可选包版本不在支持范围时如实报错** — 新增 `SkillErrorResponse.UnsupportedPackageVersion`：`SKILL_ERROR`，第一条修复是 `ask_user`，响应带 `reason:"unsupported_package_version"`、`installedVersion`、`supportedRange`，不再说「未安装」或建议装旧版。NGO 3.x（需要 Unity 6000.7，本版未适配，可钉 2.13.3）、YooAsset 3.0.0–3.0.3 beta 与 2.4 / 3.1 起的版本、HybridCLR 8.12 以下与 10.0（含其预发布版）都走这条；`PackageManagerHelper.IsVersionInRange` 按 versionDefine 的规则排序（预发布版在正式版之前）。冒烟测试与可选包测试夹具遇到它记为跳过。
+- **`netcode_set_debug_simulator` 改为结构化报错** — UnityTransport 的 debug simulator 自 NGO 2.2.0 起已无效（技能以前报成功却什么都没改），3.x 起该 API 直接编译报错。技能名与参数不变，不再写入，错误指向 Multiplayer Tools 的 Network Simulator。
+- **YooAsset 每条版本线锁到一个小版本** — 2.x 为 `[2.3.15,2.4.0-0)`，3.x 为 `[3.0.4,3.1.0-0)`。原来的 `[2.3.15,3.0)` 会把 openupm 上的 `3.0.0-beta` 算进 2.x（预发布版排在正式版之前），用 2.x 代码编译 3.x API 会让整个插件编译失败；上界写成 `-0`，下一个小版本的预发布版也不会进入区间。YooAsset 在小版本之间也改 Editor API（如 2.2 → 2.3），新小版本出来时如实报不支持，而不是编译失败。
+- **可选包 CI** — 6000.3 作业改钉 YooAsset 3.0.7；2022.3 作业新装 YooAsset 2.3.19（floor 6）。NGO 仍钉 2.13.3；HybridCLR 不能在 CI 分发，靠本地实测。编译矩阵的 6000.5 改用 6000.5.11f1（6000.5.0f1 的 CI 镜像已下架）；Workflow 回退测试显式切到 Bypass（新安装默认 Auto，CI 上删除与 `scene_save` 会被拦截），导入工作进程门禁测试跳过 NGO 的 IL 后处理器注入的 `NetworkVariableSerializationHelper`。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `3.0.0`。受支持版本表（.github/SECURITY.md）同步到 3.0.x。
+- **模块入口改名**：`skills/<module>/SKILL.md` → `skills/<module>/MODULE.md`，`skills/SKILL.md` → `skills/INDEX.md`，去掉 frontmatter。原因：发现器把每个名为 `SKILL.md` 的文件都注册成独立 skill，Codex CLI 0.163.0 实测根 + 索引 + 85 个模块共注册 87 条，改名后只剩根 1 条。安装器会清掉旧副本里的旧文件名。
+- **只写在模块文档里的规则搬进 schema**：55 个 REST 模块逐条审计，46 条「违反时结果错误却没有报错」或「报错但缺修复信息」的规则写进了技能描述、参数说明和报错文本（29 个 `*Skills.cs`）。
+- **根 `SKILL.md`**：只在 schema 条目带 `doc`、或响应点名某份文档时才打开模块文档；7661 B → 7694 B。
+- **删除 `references/` 下 19 个 URL 索引文件**（18 个主题文件 + `index.md`）；安装器会从旧副本里清掉。
+
+### Fixed
+
+- **装了新版可选包时误报「未安装」** — 装 YooAsset 3.x 时 39 个技能说未安装并让人去装 `#2.3.18`；装 NGO 3.x 时 38 个技能说未安装并建议安装；装 HybridCLR 9.x 时 `hybridclr_status` 报已安装但各项为空，`copy_hotupdate_dlls(includeAotAssemblies)` 报成功却一个 AOT DLL 都没复制，对应测试夹具整体被跳过、回归看起来是绿的。
+- **Play Mode 下 `scene_save` 返回 INTERNAL** — `EditorSceneManager.SaveScene` 在 Play Mode 下抛出的异常以前被路由报成 `INTERNAL`；现在写盘和快照之前就返回 `SEMANTIC_INVALID`，`suggestedFixes` 指向 `editor_stop`。
+- **Play Mode 下 `scene_unload` 返回 INTERNAL** — 卸载前会保存脏场景，Play Mode 下保存抛异常；现在与 `scene_save` 一样先返回 `SEMANTIC_INVALID`，指向 `editor_stop`。
+- **冷启动后 REST 偶尔一直不起来** — 编辑器打开后若一直没获得焦点，可能整段时间不跑 update 循环，插件的启动检查一次都不执行（实测一次停了 15 分钟，激活窗口或任一 CLI 命令进来后立刻恢复）。插件的托管代码叫不醒停住的循环，所以改在客户端：`wait_for_health` 等 45 秒仍没有 `/health`、且有编辑器进程打开着该工程时，在 macOS 上把这个进程的窗口切到前台一次（终端第一次可能请求控制 System Events 的权限；`wake_after=0` 关闭，`project_root` 指定工程）。修复前 9 次冷启动未能复现这种停顿，激活路径已在实机上验证。
+- **回退会改写只读包里的资产** — 路由对每个按名定位的物体顺带快照它渲染器的共享材质，URP 原始体的材质是包里的 `Packages/com.unity.render-pipelines.universal/Runtime/Materials/Lit.mat`；回退时把它写回包缓存并重新导入，评测把这算作越界修改。现在 registry、git 与内置包里的资产不再快照（`file:` 本地包与嵌入包照旧）。由临时 Workflow 回退评测题发现。
+- **`editor_run_scenario` 单步耗时随作业历史变长** — 每一步都重写整个 `batch_state.json`，文件 20 MB 时每步 152 ms，同一时刻的多个 `wait_condition` 打点因此被拖过计时容差。现在只有 `invoke` 步、阶段切换和结束时落盘，只读步只更新内存，域重载前统一落盘；同样 20 MB 下每步 2 ms。由 Unity 6 评测 DS3 发现。
+- **长会话里 Play Mode 场景误报超时** — `editor_run_scenario` 的 `timeoutSeconds` 以前从进入 Play Mode 之前算起，进入 Play Mode 触发的那次域重载也计入预算；长会话里这次重载要 17–25 秒，24 秒预算的场景还没跑第一步就超时（Unity 6 gate 的 DB6）。现在进入 Play Mode 有单独的 300 秒上限，`timeoutSeconds` 从场景开始运行时计时；旧版本留下的作业行为不变。脚本有编译错误时 Unity 不会进入 Play Mode，需要进入 Play Mode 的场景现在直接返回 `SEMANTIC_INVALID`，不建作业，免得白等 300 秒（DB6 的编译错误反例因此曾被判为基础设施失败）。在 300 次重载后的编辑器上（单次重载约 18 秒），5 秒预算的场景通过。
+- **`logWindow` 撑大作业历史** — 每个 scenario / `component_invoke_method` 作业都带堆栈保存整个日志窗口，单个可到 600 KB，最多保留 100 个。现在 `logWindow.logs[]` 只有 Error / Exception / Assert 条目保留 `stackTrace`，其余条目不再带堆栈；`failureLogWindow` 不变。
+- **Workflow 把 `ProjectSettings/` 下的资产当成不安全路径** — 每次加载历史都清空这类快照的 `assetPath`，并按快照逐条告警（一个工程每次域重载 278 条），违反启动日志策略。现在保留路径（这类路径本来就不走文件存储），清除不安全路径时的日志降为 Verbose。
+- **回退 `ProjectSettings` 资产后磁盘仍是旧值** — 这类资产没有文件备份，走 JSON 回退，内存已还原、接口报 `restored`，但文件要等下一次保存才更新。现在回退后立即保存。
+- **序列化引用每项扫描全部类型** — `component_set_serialized_property(_batch)` 等技能的 `objectType` 不是组件类型时（如 `Material`），以前每一项都要把所有已加载类型扫两遍，Unity 6 + URP 上每项超过 1 秒，2022 上约 330 ms；现在按名字缓存解析结果（含未找到），20 项的批处理从约 20 秒降到 0.3 秒。由 Unity 6 评测自测发现。
+- **评测题 DC4 在 Unity 6 上搭不起来** — 题目给预制体写 Rigidbody 的 `m_Drag` / `m_AngularDrag`，Unity 6 已改名为 `m_LinearDamping` / `m_AngularDamping`，20 个用例全部 `FIXTURE_FAILED`；现在旧名报 `SEMANTIC_INVALID` 时改写新名，2022 上行为不变。DC4 的 gateInputsHash 随之改变，各版本需重跑一次 DC4 自测。
+- **评测判题与框架** — T9 按层级路径定位对象，agent 提交前自己重载场景不再被误判；OC8 在取基线前先保存一次设置资产，全新工程的模板升级不再导致首跑 teardown 失败；DC6 的 teardown 还原 `m_AutoSyncTransforms`，反例改动不再留在工程里；提交时题包校验失败（`PACK_INVALID`）现在记为 invalid 并完成 teardown，不再把题目改过的设置留在工程里。runner 的改动使其余 39 题的 gate 过期，两个版本都已全部重跑。
+- **回退与预览读回的快照一直留在内存里** — 每次回退、dryRun 预览或冲突检查读回的完整快照以前直到域重载都不释放，反复预览一个较早的检查点会把成千上万步的内容留在内存中；现在操作结束即释放。
+- **删除文件夹时整份读入内存** — 删除文件夹前的备份以前对每个文件 `File.ReadAllBytes`，含大文件的文件夹会瞬间占用同等内存，超过 2 GB 的文件直接失败；现在与单文件备份一样流式计算哈希并复制。
+- **单步超过 500 个对象时静默截断** — 一步最多记录 500 个对象，以前超出的部分只写一条 Verbose 日志，回退时这些对象不会被还原也不报告；现在步骤记录跳过的数量（日志字段 `ns`），回退结果的 `skippedItems` 与 dryRun 预览的无法还原项会列出它。
+- **NGO 文档与警告的事实错误** — PlayerPrefab 不在 NetworkPrefabsList 时「运行时会被拒绝」不成立（NetworkManager 启动时自动注册），警告文案与 netcode / netcode-design 文档改正；版本统一写「验证于 2.13.3」（原来两处分别写 2.13.1、2.11.0）。
+- **查询串里的第二个 `?`** — `?wait=90?expectInstance=X` 这类写法以前把 `wait` 读成 `"90?expectInstance=X"`，实例钉被悄悄丢掉（评测中出现 4 次）；现在 `&` 与 `?` 都当分隔符，`%3F` 在切分之后才解码，仍是字面 `?`。值里没编码的 `?` 会把这个值截断，协议文档已写明。
+- **根 `SKILL.md` 关于 `auto` 模式的事实错误** — 旧文写 `auto` 下写操作都直接执行；实际删除、触发重载、进 Play 模式与 `riskLevel` high 的技能在 `auto` / `approval` 下返回 `MODE_FORBIDDEN`，而新装插件默认就是 `auto`。`protocol-operating-mode.md` 里「The server will not stop you in Auto」与同文件的模式表矛盾，一并改正。
+- **ISO 时间字符串被改写**（v2.9.1 起）— 请求参数里的 ISO-8601 时间以前在解析时被转成日期、再输出成本地格式：`console_get_logs` 的 `fromUtc:"2026-11-06T06:07:50Z"` 变成 `11/06/2026 06:07:50` 后被判为非法值，`fromUtc` / `toUtc` 实际无法使用。直接调用、dryRun、`/skills/batch` 的步骤参数与 `$ref` 引用的上一步结果、`*_batch` 的条目（如 `component_set_property_batch` 的 `value`）现在都原样收到字符串。
+- **batch dryRun 把前面步骤要加的组件判为不存在** — 前一步 `component_add` 要加的组件，后一步 `component_set_property`、`component_remove` 在 dryRun 中以前直接报 `Component not found`，一次 17 步的 batch 有 15 步因此失败；现在改为警告，提示依赖实时组件的检查已跳过。`component_set_property` 还认得该组件通过 `RequireComponent` 自动带上的组件（如 HingeJoint 带上的 Rigidbody）。dryRun 结果里不预测对象的场景创建技能（`light_create`、`camera_create`、`ui_create_*`、`prefab_instantiate`、Cinemachine 的 `*_create_*` 等约 40 个）建的对象，后续步骤按名字引用时同样只给警告，以前会报 `GameObject not found`：没有父节点参数的放在场景根，父节点能解析的放在它下面，落点无法预测的（如不指定父节点的 UI 元素）只按名字匹配，它的子对象也只按名字匹配。单独调用的 dryRun 不受影响。
+- **域重载时的空 200 响应** — 重载开始时排队中的请求以前会收到空的 200，看起来像成功；现在未执行的请求返回带 `Retry-After` 和 `details.executed:false` 的 503，写入后断开的返回 504（结果未知）。Python 客户端不再重发结果未知的写请求。
+- **Console 历史满后每秒整份重写**（Issue #65）— 历史满后改为只追加，累计到上限的四分之一才压缩，Play Mode 下延后压缩。每条记录只序列化一次（写入时算出的那一行直接用于追加）；压缩时从旧文件按字节复制留下的行，文件与内存对不上（缺失、截断、被外部改动）时才整份重新序列化。
+- **Console 历史拖慢每次域重载** — 以前每次重载都要逐行解析整个 `console_log_history.jsonl`（上限 5 万行 / 64 MB），还为计字节把每行再序列化一遍，34.5 MB 的历史让每次重载多花约 530 ms；现在重载只解析文件末尾约 1 MiB，更早的记录等查询用到时才读入，读入时按行长计字节、复用同一个反序列化器；淘汰与压缩判断不必先读全量，导入原生 Console 条目时查托管重复改用计数表，不再逐条扫描整个历史。读失败时保留未解析的文件头，避免半截历史被当成空窗。
+- **回滚后变更日志里的「无名删除」** — transactional 批处理失败回滚时，同一请求里刚创建又被撤掉的物体，创建事件发布时已找不到对象而被跳过，删除事件却因目录里没有它而记成没有路径的 `gameobject_destroyed`，评测判分会把它当成越界修改；现在同一批变更里创建又销毁的物体，创建与删除都不记录。
+- **评测页「全部题目」的提示词** — 以前开头固定是英文，写着 "all tracks and tiers"，在 Built-in 工程只跑 12 题时，Agent 会报告题数对不上；现在开头跟随提示语言（中文 / 英文），写明本管线可跑的题数、会话数，以及因渲染管线被排除的题数。面板上的会话数不再写死为 6。`/unity-skills-eval` 只列评测器支持的 `zh-CN` / `en`，跑全部题目时遇到 `PIPELINE_UNSUPPORTED` 就跳过该等级继续。
+- **用户代码日志超过 1000 条时 Play Mode 验证误判为覆盖不完整** — `editor_run_scenario` 以前把窗口被 1000 行上限截断也当作覆盖缺口；现在 Error / Exception / Assert 在整个窗口内单独检索（`resultData.failureLogWindow`），普通日志数量不再影响结果。
+- **未存盘的材质 / ScriptableObject 撤销不生效** — 以前只写回文件字节，内存里尚未保存的改动会留下，下次保存又写回去；现在同时把改前状态写回内存对象并保存。
+- **从未保存的场景里的撤销只恢复一个对象** — 这类场景的所有对象共用同一个 GlobalObjectId，快照按 id 去重时只留下第一个；现在不再对其去重。
+- **`component_invoke_method` 短类型名歧义** — 实例调用时 `Button` 这类同时匹配 UI 与 UIElements 的短名，优先取组件类型，不再报歧义。
+- **事件与引用定位、预制体与隐藏属性**（P4–P14）— 事件目标、Object 参数和序列化引用按 entityId / instanceId / 路径 / 名称严格解析，找不到时报错而不退回同名对象；`prefab_get_overrides` 新增 `path`、`includeDetails` 与分页信息；组件、ScriptableObject、预制体的序列化属性读取支持 `includeHidden`；序列化向量与颜色按区域无关的格式输出；`physics_create_material` 先建目录，拒绝只读包路径。
+- **Unity 6000.4+ 兼容**（PR #66）— 活动场景没有出现在已加载场景列表里时，补回它的根物体（仅限确实已加载的场景，不会重复计数）；两个上游自测在新版本上恢复通过。
+- **面板窗口很矮时 Token 等级徽标被压成扁椭圆** — 徽标改为固定高度的胶囊。
+- **替换底部钉选语言后两个语言按钮都不高亮** — 当前语言被换出钉选位时跟随新选的语言。
+- **写完立刻读审计日志偶尔缺最新一条** — 后台线程已把记录取出、还没落盘时，`GET /permission/audit` 与审计面板的读取不等它，读不到刚写的那条（记录不丢，下次读取就有）。现在读取会等这次落盘结束。这个时序问题自审计日志引入起就存在。
+- **文档与代码不符的几处**：`SKILL_GUIDE.md` 不再说默认是 Approval 模式（以 `/health` 的 `currentMode` 为准）；`references/windows.md` 示例端口改为 `<port>`；console 文档的默认值 `"Log"` 改为 `"log"`；importer、validation、prefab 模块文档按代码订正；schema 各层体积按 873 技能重测（全量约 853 KB、v2 约 658 KB），`briefHint` 同步。
+
+### Docs
+
+- **参数说明与模块文档订正（评测驱动）** — 补上 Agent 实际会读到的参数说明（schema 与 recommend 中可见）：
+  - `console_get_logs` 的 `type` 合法值，`fromUtc` / `toUtc` 的 ISO-8601 格式；
+  - `component_invoke_method.executionMode`、`asset_create_folder.folderPath`、`component_get_properties.componentType`；
+  - `gameobject_find`、`scene_get_hierarchy`、`hierarchy_describe`、`asset_find`、`component_get_serialized_properties` 的描述写明哪些参数不存在，应改用哪个技能。
+
+  模块文档订正了 sample、debug、editor、animator、cinemachine、history、addressables、script、scene 及模块索引里与代码不符的说法；72 个模块开头的提示不再要求先 dryRun。
+- **根 Skill 与试点模块（产品主线）** — 见 Changed：入口变薄、参考按需加载、去掉 `SKILL_FULL`；Workflow 模块文档按「检查点优先」重写（回退协议、`workflow_list` 行格式、检查点、回退契约、「撤销单步与 scope」、已知局限）。
+- **85 个模块文档整体订正** — 统一为 frontmatter → 说明 → When to use → Rules → Pitfalls → 技能表 / `reference/` 的结构，入口第一段指向 `GET /skills/schema`，删去重复根文档的样板（「Before calling any skill」横幅、Operating Mode 段、Exact Signatures 结尾、`(v1.9 three-tier)` 标记）与 Python `call_skill` 片段（改为带 `expectProject` 的 curl）。正文只用英文：80 个文件里的中文改写为英文，pico-design 与 qframework-design 全文翻译，仅保留引号内的上游界面文案。超过 12 KB 的 15 个模块拆成入口（≤ 6 KB）加 `reference/`：addressables、asset、behavior、camera、event、light、prefab、qframework、terrain、ui 按技能拆分（9 个登记为试点，入口受字节预算约束），hybridclr、netcode、uitoolkit、yooasset、unity-cli 按主题拆分。各 `*-design` 入口开头写明适用的包版本与先读哪一节。逐条对照 C# 订正参数、返回字段与错误码（如 `physics_raycast` 返回 `objectName`、behavior 缺包是 `MISSING_PACKAGE`、`navmesh_calculate_path` 的 `NoPath`、`smart_reference_bind.componentName` 必填）。`/skillcheck` 的告警从 41 条降到 17 条。
+- **根 `SKILL.md` 增加 advisory 路由（7433 → 7661 字节）** — 用 NGO、YooAsset、Addressables、UniTask、DOTween、PrimeTween、ShaderGraph、PICO、QFramework 写 C# 之前，先读对应的 `*-design` 文档：Agent 的训练数据可能早于这些包的 API。
+- **评测集** — README 新增评测集一节：题目位置（`SkillsForUnity/Evaluation~/pack/`）、运行方式与题目总览。`eval/docs/` 收纳 v3 合约、已知缺陷与协议；v1 的模型对照与用量结论不再保留（旧题库与旧插件下的结果，对新题库没有参考价值），新题库的模型成绩另行发布。
+- 技能计数与模块数同步到 **873** 个技能、57 个源文件、55 个类别、85 个模块文档（30 个 advisory）。
+
+## [2.9.1] - 2026-10-17
+
+> **直接编辑预制体资产 + 运行时方法调用与场景验证 + 持续保存的 Console 日志** —— (1) **预制体资产编辑**：29 个新技能不实例化到场景就能查询和修改 `.prefab` 里的节点、组件、序列化属性与引用；单资产多步操作全部成功才保存，支持原生 Undo 与 Workflow 恢复，保留变体与嵌套预制体连接。(2) **运行时验证**：发现并调用组件或静态 C# 方法，`editor_run_scenario` 把"调用 → 等待 → 断言"组合成一次验证作业，配套 Python 辅助脚本串起编译验证与有界修复。(3) **Console 日志历史**：日志持续收集并持久化，带 UTC 时间、固定快照分页、重复分组与时间窗口。(4) **更稳**：编译结果绑定到具体编译周期，所有 GET 请求统一在主线程处理，Python 客户端轮询作业时锁定原 Editor、不重放结果不明的写操作。(5) 新增赞助商 **Mirasim**。技能 805 → 839（+34），不删除任何技能或参数。
+
+### Added
+
+- **预制体资产编辑（29 个技能）** — `prefab_get_info` / `prefab_get_hierarchy` / `prefab_list_components` / `prefab_get_serialized_properties` 只读查询；组件增删与启用、序列化属性（含内部与资产引用）、节点创建 / 复制 / 删除 / 改名 / 换父节点、变换、激活状态、同级顺序共 12 组单项与批量技能；`prefab_edit_batch` 在单个资产上按序执行全有或全无的事务。全部成功才保存，提供原生 Undo 与 Workflow 恢复，保留变体与嵌套预制体连接；参数与返回见 `skills/prefab/ASSET_EDITING.md`。
+- **组件与静态方法的发现和调用（4 个技能）** — `component_get_methods(_batch)` 列出组件或静态类型的方法签名；`component_invoke_method(_batch)` 异步调用，支持精确重载签名、泛型、可选参数、ref/out、Task/ValueTask 与协程，记录返回值、异常、执行帧与日志窗口。默认要求 Play Mode，调用本身不会进入 Play Mode；运行时调用可能产生任意副作用，因此不进入承诺回滚的事务批次，域重载后不重放已开始的调用。
+- **运行场景验证 `editor_run_scenario`** — 把调用、读取、等待与显式断言组合成一个异步验证作业，返回实际值与行为证据。
+- **`scripts/runtime_verification.py`** — 串起编译验证、场景执行与调用方提供的修复回调，默认最多修复 3 次、总计 30 分钟；插件与脚本本身不调用模型。协议见 `references/protocol-runtime-verification.md`。
+- **Console 日志历史** — 持续收集并持久化托管日志（UTC 时间戳），`console_get_logs` 支持固定快照游标分页、类型 / 内容 / 时间窗口过滤、完整堆栈与覆盖缺口标记；Play 期间的错误先计入捕获再对事件通知限流，高频错误不再被静默漏计。
+- **`skill-creator` 指南（advisory 模块）** — 在自己的工程里编写 `[UnitySkill]` 自定义技能的约定与发现规则。
+- **面板页脚 GitHub 按钮** — tooltip 已三语本地化。
+- **赞助商 Mirasim** — README 赞助区改为"图标 | 赞助内容"两列表格；Mirasim 为即将发布的 v3.0 提供大量 API 额度支持。赞助申请改为邮件链接。
+
+### Changed
+
+- **`console_get_logs` 默认合并重复日志** — 新增 `collapse`（默认 `true`，按类型 / 消息 / 堆栈完整相同分组）、`cursor`、`fromUtc` / `toUtc`、`groupId` 等参数，返回新增 `cursor`、`nextCursor`、`totalMatched`、`hasMore`、`complete`、`dropped`、`coverage`；`source` 的取值改为 `history` / `capture_session`（原为 `console` / `capture`）。原有 `type` / `filter` / `limit` 参数用法不变。
+- **`console_export` / `console_get_stats` 读取持久化历史** — 返回新增 `complete`、`dropped`、`truncated`，说明有界保留是否截断了结果。
+- **`debug_force_recompile` 返回可追踪作业** — 新增 `jobId` 与 `waitUrl`，作业带本次编译周期的结果与新域加载证据；Unity 可能把请求推迟到退出 Play Mode 之后。
+- **编译证据绑定到具体编译周期** — 脚本写入、`asset_refresh` 与强制重编译只采用自己触发的那一次编译结果（程序集数量、错误与新域加载），不再借用其他周期的成功状态；已结束作业的普通 GET 也携带结果数据。`asset_refresh` 的权限分类与 2.9.0 相同，Auto / Approval 模式下照常可用。
+- **HTTP 请求统一走主线程队列** — health、技能目录等 GET 也在主线程处理；后台唤醒与后台日志都转到主线程执行；`/health` 新增 `updateTickCount`、`playerFrameCount`、`playerFrameIdleMs`、`wakePostedCount`、`wakeCompletedCount` 等诊断字段。
+- **Python 客户端作业恢复** — 轮询作业时固定原 Editor 身份，只跟随该实例的端口迁移；用单调时钟控制等待预算并保留最后进度与传输错误；结果不明的写请求不自动重放，预览与明确未执行的拒绝按规则重试。
+- **技能重名告警** — 注册表遇到同名技能时记录警告并列出两个声明类型，后注册者生效。
+- **卸载保留用户文件** — 正常卸载只清理模板拥有的路径，保留用户自己添加的文件（无法解析模板目录时仍回退为整目录删除）。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `2.9.1`。
+
+### Fixed
+
+- **`prefab_set_property` 兼容 2.9.0** — 改由新的资产编辑引擎执行后，仍接受抽象基类作为组件类型、返回实际组件类型名，响应键与 2.9.0 相同。
+
+### Docs
+
+- 技能计数、模块数与 NeverInSemi 清单同步到 839 个技能、83 个模块文档（29 个 advisory）；`asset_import_batch`、`asset_delete_batch`、`asset_move_batch`、`cleaner_delete_assets`、`scene_get_loaded`、`shader_get_properties` 的返回形状按代码修正；`skill-creator` 示例改用实际存在的 `SkillOperation.Query`；预制体与 Editor 模块概览补全新技能。
+
+## [2.9.0] - 2026-09-28
+
+> **更少往返、更少 token 的 Agent 调用 + 精度与正确性修复 + 本地自更新双轨** —— 本版的重点是让 Agent 用更少的往返和 token 完成同样的 Unity 编辑器任务，同时不损失任何能力。(1) **更省**：根 `SKILL.md` 围绕"速查表 → 一次发现调用 → 直接执行 → 以写后读回为准"重写，配合 recommend 排序修复、多意图查询、写后读回与一条命令等完编译；在 Claude Code 无头模式（`claude -p`）下以 Sonnet 5 实测，同样的任务 token 约为 2.8.4 的三分之一，每次任务成本约从 US$0.185 降到 US$0.07，调用次数中位从 10 次降到 4 次（明细与测试条件见下方"本版实测"）。(2) **更准**：13 项"什么都没做或做错了却报成功"的静默降级改为明确报错，并给出合法值或最接近的名称；写技能回带从 Editor 读回的实际状态；缺少可选包在校验阶段就报出（含此前漏标的 33 个 URP 技能）；`expectProject` / `expectInstance` 防止写到另一个工程；设计类问答改为按指导文档作答。(3) **更稳**：新增按项目保存、默认关闭的 dryRun 策略开关，把"先 dryRun"从文档建议变成服务端保证（dryRun 令牌不能顶替 `_confirm`）；`asset_refresh` 在触发脚本编译时返回可等待的编译作业；长轮询被域重载打断时回可重试的 503。(4) **本地自更新双轨**：本地开发路径安装（`file:` / 嵌入）的一键更新在 UnitySkills 的 git 克隆上只做快进、同步官方同名分支，工作区有改动、分叉或不在 main / beta 上时拒绝并说明原因；非 git 副本走加固后的 ZIP 替换并保留上一版备份。805 个技能不增不减，没有删除任何参数。 (5) **round6 加固**：CI 在全部 6 个 Unity 版本上恢复绿色；新增 16 个可选包模块共 87 个真实路径测试；再修 30 余项静默降级；三个核心类拆成分部类文件；Windows（PowerShell / Git Bash）就绪并在 Windows 2022.3 实机完整回归；Addressables 技能声明依赖包。
+
+### 本版实测（Claude Code `claude -p` 无头模式 + Sonnet 5）
+
+| 指标（设计问答以外的任务，每次任务平均） | 2.8.4 | 2.9.0 |
+|---|---|---|
+| 处理的 token（processed tokens） | 274.5K | 72.4K（配对几何均值 0.32 倍，95% CI 0.29–0.36） |
+| 成本 | US$0.185 | US$0.071 |
+| API 调用次数（中位） | 10 | 4 |
+| REST 调用次数（中位） | 9 | 3.5 |
+| 用于查找技能的 token | 61.7K | 2.5K |
+| dryRun 次数 | 1.65 | 0.04 |
+| 写后额外读回次数 | 0.94 | 0.21 |
+
+- **各任务**（REST 调用中位 2.8.4 → 2.9.0）：建层级 11 → 2，批量改名并排列 9–11 → 1–2，组件赋值 15 → 5，挂脚本 20 → 5，移动物体 6 → 2；打标签、含失败步骤的批量约省一半 token。
+- **质量**：设计问答以外的 80 对运行全部通过；设计类问答（热启动）通过率 3/10 → 10/10。round5 的精度修复对照 round4 候选再测一轮：20 个任务单元的通过数全部相同，token 持平（0.97 倍），脚本类任务再省约 10%–27%。
+- **测试条件**：被测 Agent 为 Claude Code 无头模式 `claude -p`（stream-json 输出），模型为 **Sonnet 5**（`claude-sonnet-5`）；每个任务单元分冷启动 / 热启动两种会话，各 5 对配对运行（设计问答 10 对）；两个版本在两台同配置的 Unity 6000.3.9f1 编辑器上交叉执行，验收由脚本独立从 Editor 读回；token 为 Claude Code 报告的用量之和（输入 + 缓存读 + 缓存写 + 输出），成本为其报告的 `total_cost_usd`。2.9.0 一列取自 round4 候选（含本版 round3–round4 的全部改动）对 2.8.4 的配对实测，round5 的改动在此基础上对 token 持平。实际消耗随任务、模型、上下文与缓存状态变化，数字仅供参考。
+
+### Added
+
+- **dryRun 策略开关（`DryRunPolicyService`，round5）** — 按项目保存（`UnitySkills_{InstanceId}_DryRunPolicy`），三档：`off`（默认，响应与之前逐字节一致，只有 `/health`、`/permission/status`、`unity_diagnose` 多一个 `dryRunPolicy` 字段）、`highRisk`（永不进 Semi 的写技能：删除、`MayTriggerReload`、`MayEnterPlayMode`、`RiskLevel=high`）、`allWrites`（全部非只读技能）。策略只能由用户在面板里设置，没有 REST 写入口，Agent 无法自行解除。受门的 `POST /skill/{name}` 与 `POST /skills/batch` 只有带上同一请求体 dryRun 得到的 `?dryRunToken=` 才执行；没有可用令牌时返回 `DRYRUN_REQUIRED`（HTTP 200，什么都没执行），自带 v2 预览、新令牌与可直接重发的调用，所以一次允许的调用最多多一个往返，今天能执行的调用在开关打开后仍能执行。令牌一次性、300 秒有效，绑定技能名与规范化请求体哈希（键序与空白无关；`verbose`、分页键、`_confirm` 不计入，除非技能自己声明了同名参数，如 `asset_reimport_batch` 的 `limit`）；`?mode=dryRun` 只在门会要求时才在 `valid` 之后插入 `dryRunToken`；`/skills/batch` 一批一个令牌，批内步骤不逐个受门，`$ref` 照常可用。门位于参数校验、`SURFACE_EXCLUDED`、`MISSING_PACKAGE` 之后、模式门之前，只会以 `MODE_FORBIDDEN` 收场的调用直接交给模式门。豁免：`SupportsDryRun=false` 的技能、自带 `confirmToken` 协议的 `batch_execute` / `cleaner_delete_assets`、`RequireConfirmation` 打开时由确认门接管的高风险技能（其 `CONFIRMATION_REQUIRED` 已带预览）；Allowlist 不豁免。**dryRun 令牌永远不能顶替 `_confirm`**，两道门各用一个独立的 `OneTimeTokenStore`（`ConfirmationTokenService` 改为基于这一共用实现）。审计新增 `dryrun_passed`、`dryrun_policy_changed` 事件与 `dryRunRequired` 调用结果；Python 客户端新增 `dry_run_token=`（`call()` / `execute_batch()`）、可选的 `retry_dry_run_required` 与 CLI `--dry-run-token`；`references/protocol-operating-mode.md` 新增 "dryRun policy" 一节，`protocol-error-codes.md` 新增 `DRYRUN_REQUIRED` 行。设置抽屉新增 dryRun 策略下拉框（关闭 / 仅高风险 / 所有写入），下方一行小字说明 dryRun 是什么（试运行：只检查参数与权限、预览将要做的改动，不会真的修改工程）。
+- **`asset_refresh` 返回编译作业（round5）** — 用自己的文件工具写了 `.cs` 之后调用 `asset_refresh`：刷新触发脚本编译时，响应带 `compileTriggered:true`、`status:"accepted"`、`jobId`、`waitUrl`（`/jobs/<id>?wait=90`）、`scriptChanges`（最多 20 条，超出部分计入 `scriptChangesTruncated`）与 `serverAvailability`；没有编译时只有 `compileTriggered:false`，不带作业键。三种信号任一出现即判定触发了编译：刷新期间 `OnPostprocessAllAssets` 报告的脚本域路径、刷新期间触发的 `compilationStarted`、刷新结束时 Unity 已在编译。作业是常规的 `compile` 作业（`diagnosticsScope:"project"`）：落在刷新开始后第一次结束的编译上，读取跨域重载保存的编译结果，有错误则 `failed`（`resultData.compilation.errors`），编译成功后有界地等待域重载完成；5 秒内没有编译跟上则以 `compiled:false` 完成（Play Mode 期间不按这 5 秒结束：Unity 可能推迟到退出 Play Mode 才编译）。`Outputs` 为 `{message, compileTriggered}`；**不加 `MayTriggerReload`**：加了会被归为 NeverInSemi，在 Auto / Approval 模式下被禁止，属于能力下降，重载提示改由响应里的 `compileTriggered` 与 `serverAvailability` 承担。脚本写技能的作业分支输出不变。
+- **按实例预期执行：`expectProject` / `expectInstance`（round4）** — 写请求可带 `?expectProject=<productName 或工程文件夹名>` 或 `?expectInstance=<instanceId>`（也可用 `X-Expect-Project` / `X-Expect-Instance` 头）；端口上答话的是另一个 Editor 时，在监听线程上、入队之前直接返回 409 `INSTANCE_MISMATCH`，什么都不执行，`details` 给出答话方与其余已注册实例，`suggestedFixes` 给出可重发的端口 / URL。`/health`、`/` 与 CORS 预检不做检查。注册表在域重载期间保留 `reloading` 条目与端口；Python 客户端按工作目录固定实例，实例重载时在它自己的端口上等待，而不是换到别的工程。
+- **`GET /jobs/{id}?wait=<秒>` 长轮询（round4）** — 一个请求挂到作业终态或等待用完（上限 120 秒）后返回作业快照：`status:"completed"`，或 `failed` 并在 `resultData.compilation` 给出编译诊断；等待用完时带 `waitTimedOut:true`。等待在主线程之外进行，只排队短的状态探针，不阻塞 Unity。脚本写技能返回 `waitUrl`，配合 `curl -s --retry 20 --retry-connrefused --retry-all-errors --retry-delay 2` 一条命令即可等完编译与域重载。
+- **发现与 schema 扩充（round3–round4）** — `/skills` 与 `/skills/schema` 新增 `names=` 精确过滤（响应带 `filtered:true`）；`/skills/recommend` 可重复 `intent=` 在一次调用里分别排序多个需求，并用 `unavailable` + `missingPackages` 标出缺少可选包的技能；`/skills/meta?wire=v2` 与 dryRun `&wire=v2` 输出精简版（v1 逐字节不变），`/skills/batch` 也接受 `wire`；`[SkillParam]` 参数说明进入 schema（round4 约 150 条，覆盖坐标空间、单位、编码与批量项形状）；`RequiredParams` 让 42 个请求体必填参数在 schema 中如实标为 required。
+- **写后读回（round4）** — `gameobject_create`、`gameobject_set_transform`、`component_set_property`、`material_assign`、灯光与 ProBuilder 写技能返回从 Editor 读回的实际状态（如世界坐标 `position`、`valueSet`），名称不是精确匹配时附 `resolutionNotes`；`gameobject_create` 新增 `rotX/rotY/rotZ`、`scaleX/scaleY/scaleZ` 与 `space`。round5 的读回补齐见"Fixed"。
+- **`script_create` 的 `content` 参数（round4）** — 原样写入完整源码，此时忽略 `template` 与 `namespaceName`。
+- **本地自更新双轨（`LocalGitSync` / `GitCliRunner`，round5）** — `file:` / 嵌入安装的一键更新改由 git 实际判定分流。包目录是 UnitySkills 克隆（`rev-parse --show-prefix` 为 `SkillsForUnity/`，且能证明是官方仓库）时走 Git 轨：从匿名官方 HTTPS 地址 `fetch`，只做快进（`merge --ff-only --no-overwrite-ignore <sha>`，从不 `git pull`、不产生合并提交、不 rebase、不覆盖被忽略的本地文件）；整库脏检查（含未跟踪文件）不干净即拒绝并列出前几个路径；只在 main / beta 上同步同名官方分支，其他分支与游离 HEAD 拒绝；游离在官方发布标签上时提供"切到最新发布标签"。有 `.git` 却找不到可用 git 时拒绝，绝不用 ZIP 覆盖 git 克隆；嵌在其他仓库里的副本只在子树干净时走 ZIP，找不到 git 时先确认再覆盖。ZIP 轨改为同卷 rename 替换并可回滚（修复替换到一半、误删 `.git`、成功后误报失败），并在 `Library/UnitySkills/selfupdate/previous/` 保留上一版一代备份。设置抽屉显示当前更新方式（如"本地 Git 同步 [main]"），脏工作区、分叉等情况弹窗说明；三语新增 43 个本地化键，字形全部已在图集内。
+- **参数说明扩展（`[SkillParam]`，round5）** — UI / Prefab / Scene / Asset / Animator 新增 46 条说明，只写语义不自明的参数（锚点与坐标、枚举取值、JSON 结构、优先级），全量 schema 约增 5.5 KB；`ParamNoteCoverageTests` 覆盖这 5 个模块全部 `items` 类载荷参数与 22 个精选参数。
+
+- **Python CLI `--params-file`（round6）** — `python unity_skills.py --params-file params.json <skill> [key=value ...]` 从 UTF-8 JSON 对象文件（有无 BOM 都行）读取单次调用的参数，命令行的 `key=value` 覆盖文件里的同名键，文件不是 JSON 对象时直接报错、不发请求。PowerShell 里的 Agent 可以用自己的文件工具写参数文件，绕开向原生程序传引号的问题。
+- **`references/windows.md`（round6）** — PowerShell（5.1 / 7）与 Git Bash 下的调用写法：探活、单次调用、dryRun、批量、自写脚本 → `asset_refresh` → 等 `waitUrl`（带重试）、CLI `--params-file`；以及会静默出错的陷阱：5.1 的 `curl` 别名、7.3 以前向原生程序传的双引号、7.4 以前请求体不是 UTF-8、`-Encoding UTF8` 的 BOM、反斜杠资源路径，事实均引用 Microsoft Learn。在 `references/README.md` 里列出，不从根文档链接。
+
+### Fixed
+
+- **13 项静默降级（round5）** — 原来"什么都没做或做错了却报成功"的路径改为结构化错误（`SEMANTIC_INVALID` / `MISSING_PARAM`，附合法值或最接近的名称），有用的兜底保留并如实报告实际采用的值；dryRun（planner）与执行得出同一结论：
+  - `material_set_color` / `material_set_colors_batch`：显式 `propertyName` 不再被静默换成 `_BaseColor` / `_Color` / `_EmissionColor`，按"精确 → 忽略大小写 → 主色族跨管线别名 → 拒绝"解析，拒绝时零写入；响应读回存储的颜色并带 `materialPath`；批量版逐项支持 `propertyName` 且原子执行。
+  - `material_create`：找不到 `shaderName` 时的管线兜底通过 `shaderRequested` / `warnings` 报告；`material_create` / `material_duplicate` 按 `Validate.SafePath` 的规则归一化 `savePath`，`Packages/<embedded 或 local 包>` 不再被写到 `Assets/Packages/…`，只读包返回结构化错误；路径在构造材质之前解析，拒绝时不留孤立的内存材质。
+  - `material_set_emission_batch`：`intensity ≤ 0` 不再被强制为 1；r/g/b 全部省略时仍默认 0 并给出警告；原子执行。
+  - `light_set_enabled_batch` 省略 `enabled` 时返回 `MISSING_PARAM`（原来按 false 处理）；`light_set_properties_batch` 新增 `spotAngle`，逐项报告 `applied` / `skipped`，不适用于该灯光类型的属性写明原因。
+  - `gameobject_find`：未知 layer / 组件与非法正则不再静默放宽结果或以 INTERNAL 异常逃逸。
+  - `script_create`：已知模板名忽略大小写与空格；无法识别的裸模板名在创建任何目录或文件之前返回 `SEMANTIC_INVALID`；含代码的文本仍作为字面模板。
+  - `script_append`：带命名空间的文件默认插入到最后一个类内（词法扫描跳过字符串、字符、注释与预处理指令，有疑问时回到旧落点）；`atLine` 等于行数时追加；响应报告 `insertedAtLine` / `insertionScope`。
+  - `component_remove(_batch)`：执行体补上 `RequireComponent` 依赖检查（按可赋值类型判断，第二个实例仍能满足依赖时放行）；批量版可选 `componentIndex`，删除前整体预检、有阻塞则一个都不删，错误带 `requiredBy`；`WorkflowManager.DeleteSceneObject` 在物体仍存在时报告失败。
+  - 布尔严格词表：`ConvertValue`、序列化属性与 prefab 写入不再把无法识别的值当作 false；未知 AnimationCurve preset 报错，接受 JSON 曲线；`scriptableobject_set_batch` 逐键失败而不是抛异常。
+  - 序列化枚举数字：0..n-1 仍按成员索引（与成员值不同时给警告），接受成员值、-1 与已声明的位，拒绝未声明的位；`prefab_set_property` 共用同一规则。
+  - `camera_set_transform` / `camera_look_at`：改用 5 参 `SceneView.LookAt`，`instant` 终于生效，并读回 `pivot` / `rotation` / `size` / `orthographic`（instant 时附 `cameraPosition`，否则 `animating`）。
+  - `batch_query_*` 的 `queryJson` 全面校验（JSON 格式、未知键、namePattern、tag、layer、componentType；`active:false` 隐含 includeInactive）；`batch_preview_rename` 在发令牌之前校验 mode 与输入；正则匹配 1 秒超时。
+- **写后读回补齐（round5）** — 场景类：`material_set_texture` / `_texture_offset` / `_texture_scale` 对 shader 未声明的属性报错（原来静默不写），这三个及 `_keyword` / `_shader` / `_render_queue` / `_gi_flags` 读回实际状态并带 `materialPath`；`gameobject_set_parent(_batch)` 在调用前识别嵌套 Prefab 实例里的资源成员（返回结构化错误，而不是 Unity 打出 LogError 后报成功；用户后加的 added GameObject override 仍可移动），调用后核对实际父物体并读回 `parentPath` / `position` / `localPosition`；`gameobject_set_active(_batch)` 增加 `activeInHierarchy`；`gameobject_set_layer_batch` / `gameobject_set_tag_batch` 读回层名与 tag；`camera_set_culling_mask` 读回 `cullingMask` 与 `layers`；`physics_set_material` 读回解析后的资源路径与碰撞体类型；`ui_add_outline` 拒绝未知 `effectType` 并读回效果颜色与距离；`ui_set_anchor` / `ui_set_rect` 按 InvariantCulture 格式化向量。数据类：`prefab_set_property`（重读 `valueSet`、`valueRequested`、解析后的组件与属性）、`prefab_instantiate_batch`（世界坐标 `position` + `localPosition`，原子执行，先解析父物体）、`component_set_enabled`、`component_remove(_batch)` 的 `remainingOfType`、`component_copy`（解析后的名称与 `pasted`）、`prefab_create`（实际保存路径、`connected`，自动补 `.prefab`）、`prefab_create_variant`（`isVariant`）。正常路径不加字段，只标例外（`readBack:false`、`xxxRequested`）；`Outputs` 只增不删。
+- **工作流快照与撤销缺口（round5）** — `material_set_int` / `_vector` / `_texture_offset` / `_texture_scale` / `_keyword` / `_render_queue` / `_gi_flags` 与 `prefab_revert_overrides` 补上 `TracksWorkflow`（原来拍了快照却不进工作流），v1 `/skills/meta` 的 `workflowTrackedSkills` 相应增加；`component_copy` 补上 Undo、快照与 `MutatesScene`；`component_set_enabled` 补上快照。
+- **长轮询被域重载打断时回空 200（round5）** — `GET /jobs/{id}?wait=` 在等待前预设 `503` + `Retry-After: 2`（JSON 内容类型），只有写出真正的答复时才恢复原头，因此域重载中途打断响应时，连接以可重试的 503 关闭，而不是 `200` + `Content-Length: 0`（curl 不会重试后者，"一条命令等完编译"因此偶发失效）；中止路径的日志由 Error 降为 Verbose。
+- **recommend 排序与未知选择器键（round3）** — `/skills/recommend` 加入停用词、整词匹配的操作 / 名称打分、组件类型提示与通用 `component_*` 规则，离线金标 rank@3 由 73% 升到 89%；`/skills` 与 `/skills/schema` 遇到形似技能选择器的未知键（`skill`、`skills`、`name`、`id` 等）返回 400 `UNKNOWN_PARAM` 并指向 `names=` / `q=`，不再静默返回约 707 KB 的完整清单。
+- **执行、校验与批量可靠性（round4）** — 缺少可选包在校验 / dryRun 阶段就返回 `MISSING_PACKAGE`；执行失败时返回与 dryRun 相同的完整报告（全部 `validation` 分桶与参数表）；批量内与跨 `/skills/batch` dryRun 步骤支持前向父引用，创建前先解析父物体（不留孤儿），原子批量报告已回滚的项，未知的批量项字段给出警告；`script_create` 的 dryRun 不再承诺一个实际会被拒绝的覆盖；Python `create_script()` 等待编译作业；`workflow_plan` 接受前序步骤创建的物体；ProBuilder 文档示例与 `briefHint` 修正。
+- **元数据一致性（round5）** — `RequiresInput` 死项（`model_get_mesh_info` 的 `gameObject|assetPath`）补为分组键并加守卫；33 个 URP 家族 `#if` 存根与真实分支对齐（此前全部缺 `RequiresPackages`，没装 URP 时校验阶段报不出 `MISSING_PACKAGE`），并加源码级一致性测试；文档参数表的类型与必填比对对表格格式启用，共处理 26 处差异（有的改文档，有的按代码实际要求补必填校验）；保留参数（`verbose` / 分页键）在 dryRun 中与执行同样校验类型；`semanticErrors` 同时输出 `field` 与 `parameter`。按代码实际要求补齐必填：`animator_add_state` / `animator_add_transition`（另补路径校验与工作流快照）、`material_create.name`、`smart_reference_bind.targetName`、`asset_import`、`asset_set_labels`、`scriptableobject_set_batch`、`scriptableobject_set_serialized_property_batch`、`shader_set_global_keyword`、`terrain_set_heights_batch`；`script_replace` 省略 `replace` 时按空串处理（原来在 `isRegex=true` 下抛异常）；`ui_create_batch` 未知 `type` 改为结构化错误；3 处 Outputs 与实际返回对齐（`asset_refresh`、`component_set_property`，以及 `batch_validate_scene_objects` 的幽灵键 `issues`）。
+
+- **Windows beta 回归修正** — 材质创建与复制的父目录处理改用现有跨平台 helper，修复 `Path.GetDirectoryName` 返回反斜杠后按 `/` 拆分、未创建父目录导致 `CreateAsset` 失败的问题；本地 Git 自更新的克隆目录名沿用平台路径比较规则，避免 Windows 大小写变体在 Git 不可用时误入 ZIP 更新轨。405 响应保留 Bash/Git Bash 的 `details.curl`，新增带 UTF-8 charset 和 PowerShell 单引号转义的 `details.powershell`；`suggestedFixes[0].reason` 只重复 curl，不把两条命令都塞进去。Git 候选路径测试按宿主平台验证，并补齐 Windows 的超时、取消、stdin EOF 测试；Python 检查测试为子进程输出和捕获解码显式指定 UTF-8，避免默认 GBK 管道编码报错。
+
+- **CI 在全部 6 个版本上都会红（round6，两处）** — (1) round5 新增的测试夹具程序集 `UnitySkills.Tests.Fixtures` 是运行时程序集，两个 RequireComponent 探针用了 `BoxCollider` / `Collider`；CI 的测试工程 manifest 不列任何内置模块，运行时程序集拿不到 Physics 模块，`error CS1069` 让 batchmode 在跑任何测试之前就中止。探针改用夹具自带的要求目标类型（`RequiredBaseProbe` / `RequiredLeafProbe`），断言逐条保留。(2) 7 个相机读回测试（需要 Scene View）和 1 个 dryRun 策略测试（需要 REST 服务）在 batchmode 下是"不确定"，Unity `-runTests` 因此以退出码 2 结束（实测：只跑这组相机测试退出码 2，只跑被 Ignore 的测试退出码 0），CI 会判失败；这些前置条件改为 `Assert.Ignore`，普通编辑器里照常运行。与 CI 同款 manifest 的 2022.3 / 6000.3 干净工程本地复现并验证：0 失败、退出码 0。
+- **2022 首次导入会改写 18 个手写 `.meta`（round6）** — 这些 `.meta` 只有 `fileFormatVersion` 和 `guid` 两行、没有结尾换行；2022.3 首次导入把它们改写成完整的 `MonoImporter` 形式（GUID 不变），git 克隆安装随之变脏，本地 git 自更新会以 `DirtyWorktree` 拒绝。改为提交 Unity 自己写出的形式。
+- **跑测试会清空用户的 allowlist（round6）** — 5 个调用 `SkillsModeManager.ResetForTests()` 的测试类里有 3 个只还原模式键（`AddressablesSkillsTests` 什么都不还原），而 `CompleteTestPreferenceRecovery` 只清除恢复记录，所以跑完 EditMode 后用户的 allowlist 变空（实测 `["create_cube"]` → `[]`）。新增 `ModePreferenceSnapshot`，五个偏好键全存全还原并重载缓存。
+- **装了 NGO、但关闭了内置 2D 物理 / 物理 / 动画模块的工程里整个包编译失败（round6）** — NGO 只在对应内置模块启用时才编译 `NetworkRigidbody2D` / `NetworkRigidbody` / `NetworkAnimator`（它自己的 `COM_UNITY_MODULES_*` 版本定义），`NetcodeSkills` 却无条件引用这三个类型，缺模块时 `error CS0246` 让 UnitySkills 的全部技能都不可用。`UnitySkills.Editor.asmdef` 加上同样的三个版本定义；缺模块时 `netcode_add_network_rigidbody`（2D / 3D）与 `netcode_add_network_animator` 返回 `MISSING_PACKAGE` 并写明要启用的内置模块。在装有 NGO 2.13.3、不含 2D 物理模块的 6000.3 干净工程里复现（11 个编译错误）并验证修复（UnitySkills 0 错误）。
+- **长尾模块的静默降级（round6）** — 以下调用原来"什么都没做、做错了或写完再崩"却报成功，改为在第一次写入前返回结构化错误（`SEMANTIC_INVALID`，附合法值或最接近的名称），或如实报告：
+  - `terrain_paint_texture`：负数 `layerIndex` 原来能通过范围检查，把刷子范围内各层权重写坏后在读层名时抛 `IndexOutOfRangeException`；现在写入前拒绝。
+  - `console_get_logs` / `debug_get_logs`：认不出的 `type` 原来分别放宽成全部类型、收窄成只有 Error（`debug_get_logs` 的类型匹配还区分大小写，`warning` 读不到警告）；现在大小写不敏感地识别 All/Error/Warning/Log，一个都不含的值被拒绝；`console_get_logs` 捕获模式同样按此过滤。
+  - `smart_scene_query`：拼错的 `propertyName`、列表外的 `op`、对非数值成员或非数值 `value` 用 `>`/`<`/`>=`/`<=`、对 bool 用 `==`/`!=` 以外的比较，原来都静默匹配不到任何对象（`count: 0`，与"没有对象满足条件"无法区分；bool 分支还把 `>` 当成 `!=`）；现在逐一拒绝，拼错的成员名附最接近的建议。
+  - `uitk_create_from_template`：未知 `template` 原来写出通用模板、响应还回显写错的名字；现在列出 10 个合法模板并拒绝，不建文件。
+  - `test_smoke_skills`：解析不了的 `category` 原来跳过过滤、冒烟测试全部技能；现在拒绝。
+  - `cleaner_find_duplicates`：读不了、算不了哈希的文件原来从结果里消失；现在列在新增的 `skipped`（路径与原因）里。
+  - `debug_check_compilation`：原来只有 `isCompiling` / `isUpdating`，编译失败后两者都是 false，读起来像编译成功（旧程序集照跑）；新增 `lastCompilation`（`succeeded`、`errorCount`、`finishedAtUtc`、前 5 条错误），本会话还没有编译完成时为 null。
+  - `sprite_set_import_settings`：非法的 `pivotX` / `pivotY` 原来在导入器已被修改之后才抛异常，只给其中一个时被静默忽略；现在两者必须同时给出且都是数字，写入前校验。
+  - `project_add_tag`：直接取 `TagManager.asset` 加载结果的第一个元素，改用已有的判空辅助函数。
+  - XR（`xr_add_grab_interactable` / `xr_configure_interaction_layers`）：格式错误的 `attachTransformOffset` 原来整段跳过自定义挂点、未知 `movementType` 被静默丢弃；未定义的交互层名原来得到掩码 0（Nothing），纯数字的层掩码从未走到整数分支；现在都在写入前拒绝或按整数处理，写入失败报错；`attachTransformOffset` 按不变区域性解析。
+  - YooAsset（`yooasset_list_report_bundles` / `yooasset_list_report_assets`）：解析不了的 `filterEncrypted` 原来静默不过滤，未知 `sortBy` 退回默认排序；现在拒绝并给合法值。
+  - QFramework：设置还原回调原来丢弃反射写入的结果、无条件报还原成功（UIKit 设置、ResKit 选项、编辑器语言）；`qframework_set_uikit_settings` / `qframework_set_reskit_build_options` / `qframework_set_editor_locale` 写入失败或该版本缺少对应成员时原来仍列为已修改；现在如实报告，`qframework_set_editor_locale` 返回读回的值。
+  - `ApplyShaderStripping`（图形设置的工作流还原器）：三个剥离字段任一找不到时原来仍报还原成功；现在要么全部还原，要么失败。
+- **二次审计发现的静默降级（round6）** — 对 18 个文件逐个技能复查后修复，均在第一次写入之前拒绝，或如实报告实际结果：
+  - `decal_set_properties`：在 2022.3 / URP 14 上 `renderingLayerMask` 从来没有写进去过（URP 14 的序列化字段叫 `m_DecalLayerMask`，技能写的是 `m_RenderingLayerMask`），读回也恒为 0；改用公开属性，两个 URP 版本都能写入并读回。`scaleMode` 原来接受没有对应成员的数字（如 "99"）；所有参数改为先全部校验再写入，非法值不再留下改了一半的投影器。
+  - Cinemachine：`cinemachine_set_brain` / `cinemachine_set_blend` / `cinemachine_sequencer_add_instruction` / `cinemachine_configure_camera_manager` 拼错的混合样式原来被静默改成 `Cut`（枚举的零值成员，响应还回显写错的名字），拼错的 `updateMethod` / `blendUpdateMethod` 被丢弃；`cinemachine_create_freelook` / `cinemachine_create_state_driven_camera` / `cinemachine_configure_camera_manager` 找不到的跟随、注视或动画目标原来被跳过；`cinemachine_configure_camera_manager` 中目标不具备的管理器类型的参数原来被忽略；`cinemachine_configure_body` / `cinemachine_configure_aim` 一项都没写入时原来报成功；`cinemachine_configure_extension` 找不到的 `extensionName` 原来退回第一个扩展，写入失败的设置不留痕迹（新增 `warnings`）；`cinemachine_set_vcam_property` 经过只读结构体属性的点路径原来只改了一个副本却报成功。
+  - `scene_create` / `scene_save` / `scene_unload` / `scene_set_active`：原来丢弃 `SaveScene` / `CloseScene` / `SetActiveScene` 的返回值，写不进只读目录时照样报成功（`scene_unload` 还会连带丢掉未保存的修改）；现在报错，保存失败时场景保持加载。
+  - `scene_spatial_query` 解析不了的 `componentFilter` 原来被当作不过滤；`scene_find_objects` 未定义的 tag 原来得到 `count: 0`（Unity 只在控制台报错）、未知组件类型报成"找不到目标"；现在都以 `SEMANTIC_INVALID` 拒绝。
+  - `scriptableobject_set` 对只读属性原来什么都不写却报成功；`scriptableobject_import_json` 找不到文件、`scriptableobject_export_json` 目标目录不存在原来以 INTERNAL 异常结束（导出现在与其他写入技能一样先建目录）。
+  - `ui_create_image` / `ui_create_rawimage` 解析不了的 `spritePath` / `texturePath` 原来建出空的 Image / RawImage 并报成功（必要时还先建 Canvas），`animator_add_state` 解析不了的 `clipPath` 原来加了一个没有动作的状态；现在都在创建任何东西之前拒绝。
+  - `package_install_cinemachine`：2、3 以外的 `version` 原来被归到 CM2 或 CM3 照装；现在拒绝。
+  - HybridCLR：三个工作流还原器（设置、生成的源文件、DLL 文件集）原来吞掉失败、无条件报还原成功；备份时复制失败的文件原来不被跟踪，撤销时会被当成"操作新增的文件"删掉；现在如实报告还原失败并保留该文件。`hybridclr_settings_set` 中当前版本不存在的字段原来只在控制台警告，现在列在新增的 `unsupportedFields`，全部不支持时报错。
+  - DOTween：`dotween_generate_*_script` 的 `ease` 原来只检查是否形如标识符（`Ease.Foobar` 写进脚本后编译失败，含点或空格的值被静默换成 OutQuad），现在按 DOTween 的 `Ease` 成员校验（忽略大小写，写出正确的大小写）；`dotween_pro_add_animation` 等写入 `duration` / `delay` / `loops` 等字段失败原来被忽略，现在撤回组件并报错；`dotween_pro_copy_animation` 复制失败的字段列在新增的 `skippedFields`。
+  - `behavior_blackboard_set`（`graphAssetPath`）：重新烘焙运行时黑板的步骤失败原来被忽略，现在响应带 `warning`。
+  - Netcode：`netcode_configure_manager` 的非法 `networkTopology` 原来在其他字段写入之后才被拒绝，工作流快照也在写入之后才拍（撤销恢复不了旧配置）；现在先校验、先快照。`netcode_component_controller_configure` 的 `OnValidate` 展开失败原来只写在控制台，现在响应带 `warning`。
+  - `urp_set_asset_settings`：8 个设置写的是私有序列化字段（URP 14 / 17 上都存在），某个字段改名后原来会被静默跳过；现在缺字段时整次不写并报错。
+- **可选包实测发现的三处缺陷（round6）** — (1) `xr_configure_interaction_layers` 从来没有写进过掩码：`InteractionLayerMask` 只能经隐式转换运算符从 int 转换，反射助手用的 `Convert.ChangeType` 抛异常，写入被丢弃（round6 之前报成功，第一次修复后报错）；现在匹配 `op_Implicit`，层名与整数掩码都能写入并读回（XRI 2.6.5 与 3.6.1 实测）。(2) 没有 HybridCLR 设置文件的工程里，切换过场景后 `hybridclr_settings_set` 以 INTERNAL 结束：被卸载的设置对象仍由 `LoadOrCreate` 的 `s_Instance ?? CreateInstance()` 返回，Undo 拒收，`Save()` 也静默不写；现在丢弃失效引用、重建实例。(3) Behavior 未安装时的错误声明了路由不认识的 `PACKAGE_NOT_INSTALLED`（靠消息文本才被归为 `MISSING_PACKAGE`），改为直接声明 `MISSING_PACKAGE`。
+- **Python CLI `--batch` 读不了带 BOM 的文件（round6）** — Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 会写 BOM，`json.load` 直接拒绝；现在按 `utf-8-sig` 读取。
+
+### Changed
+
+- **根 `SKILL.md`（round4 重写，round5 定稿）** — round4 围绕短路径重写：路由（执行 / 指导 / 顾问）、写请求带 `expectProject` / `expectInstance`、精确调用形状速查表、一次发现调用（`recommend … topN=3&wire=v2`、多意图、`names=`）、精确的 dryRun 规则、以写后读回为准、`/jobs/<id>?wait=90` 等编译；移出的内容进入新的 `references/protocol-discovery.md`。round5 定稿为 8189 字节（LF 归一化，8192 硬红线）：`/health` 改为会话开始时探测一次，与第一个请求写在同一条 shell 命令里、不往里加其他调用；第一个请求若是 `auto` 模式下须先经用户确认的改动（≥5 个物体的批量、prefab apply、场景级、覆盖资源或不可逆），则先单独探测；此后只在写被拒、409、503 / 连接被拒或模式行为异常时再探，字段列表加 `dryRunPolicy`（`references/protocol-operating-mode.md` 的 Boot Handshake 同步改写）；速查表下写明按 `name` 或精确的 `path` / `instanceId` 定位、不必先发查找调用（名字不对时调用失败并返回候选）；错误表去掉 405 行（响应自带 `details.curl` 与 `suggestedFixes`，完整说明在 `references/protocol-error-codes.md`）；dryRun 段补一句：处于 `dryRunPolicy` 之下时用返回的 `?dryRunToken=` 执行；速查表去掉 Edit 标签列（调用行与 "(dryRun first)" 标注全部保留）；读回段写明自己写了 `.cs` 之后调用的 `asset_refresh` 在 `compileTriggered:true` 时同样返回 `waitUrl`；"dryRun 通过才建脚本 → 等编译 → 在一个 batch 里挂组件并设值"写成一条 shell 命令，dryRun 的输出直接交给 `grep -q`、不进上下文，两次调用共用一个请求体变量（原来单独的等待命令并入其中）；更宽视图的四个端点与体积、域重载的括注、与 dryRun 段重复的 "Exact shapes" 句删去，前两项原文都在 references 中；速查示例省去与 `-d` 重复的 `-X POST`，读回段的示例压缩。frontmatter 的 `compatibility` 保留。
+- **四个试点模块文档拆分与字节预算（round4）** — `gameobject` / `component` / `batch` / `script` 拆成入口 + 每个技能一个 `reference/<skill>.md`，内容不删；入口字节预算写进测试（gameobject 5120 / component 6208 / batch 8448 / script 5184 字节，LF 归一化，含 frontmatter）。新增 `DocExampleValidationTests`：用路由器自己的参数校验检查所有文档调用示例的技能名、参数名与批量项字段。
+- **对技能发 GET 返回 405（round4）** — `GET /skill/<name>` 不再执行，返回 405 `METHOD_NOT_ALLOWED` 并在 `details.curl` 给出改写好的 POST（查询参数移入 JSON 请求体，`mode` / `wire` / `expect*` 等请求级键留在 URL）。
+- **共用辅助函数（round5）** — `SkillParamUtil.TryParseBoolText`、`SkillsCommon.DefinedLayerNames` / `IsTagDefined` / `ClosestMatch`（从 `BatchExecutor.SuggestField` 抽出）、`AsyncJobService.BuildWaitUrl`（从 `ScriptSkills` 迁入，格式不变）；除上文的材质保存路径外行为不变。
+- **版本号更新** — `SkillsLogger.Version` / `package.json` / Python helper `__version__` / `AGENTS.md` 同步提升到 `2.9.0`。受支持版本表（.github/SECURITY.md）同步到 2.9.x。
+
+- **Addressables 技能声明依赖包（round6）** — `addressables_group_list` / `addressables_group_create` / `addressables_group_add_entry` / `addressables_group_delete` / `addressables_profile_get` / `addressables_profile_set` / `addressables_build` 补上 `RequiresPackages = com.unity.addressables`（schema 的 `requiresPackages` 随之出现），与其他按 UPM 检测的模块一致：dryRun、`/plan` 能提前报出缺包，`/skills/recommend` 在没装包时把它们标为不可用并排到后面，写入类技能在执行前被拒；只读技能照常运行并自己报告缺包。`addressables_check_installed` 不声明——它就是没装包时也要回答的探针。
+- **git 自更新层只经 `LocalSelfUpdateService` 访问（round6）** — `Editor/Versioning/` 以外最后一处直接引用 `LocalGitSync` 的地方（`SelfUpdateFeedback` 取短 SHA 与列表上限）改为经服务转发；UI 可用的面只剩 `Check` / `Start`、这两个转发和 `LocalUpdate*` 结果类型。行为不变。
+- **三个核心类拆成分部类文件（round6）** — `SkillsHttpServer`（14 个文件）、`SkillRouter`（11 个）、`SkillPlanningService`（12 个）按职责拆分，最大文件从 5,938 行降到 1,081 行；纯搬移，不改任何成员体，带初始化器的静态字段与静态构造函数留在主文件。单技能与批量两个端点共用一份请求级查询键列表和一个 `?dryRun=` 解析；保活间隔与请求超时这两个跨线程缓存加了内存屏障。响应逐字节不变（固定请求语料 32 条比对）。
+
+### 评测与验证
+
+- **round4 评测（token 结论的唯一出处）** — 候选 `40db5857`（含 round3 改动）+ round4 文档对比 2.8.4（`c479dd0c`），Sonnet 5（`claude-sonnet-5`）无头 `claude -p`，每单元 5 对：design_qa 以外的 16 个单元（8 个任务 × 冷 / 热）processed tokens 全部稳定下降，合并 0.32 倍（95% CI 0.29–0.36），没有墙钟或回合回归，这 80 对全部通过。登记判定仍记为 FAIL：三条不通过都在 design_qa，事后的标签交换诊断把它们归因于评测提示词里的文档路径标签（标签效应 p=0.0010，内容效应 p=1.0），round5 协议已把路径中性化。round5 的改动（上文所有标注 round5 的条目与根文档定稿）不在这次评测范围内。
+- **round5 评测（对照 round4 候选）** — Sonnet 5 无头 `claude -p`，评测协议、登记修订与原始数据为本地记录，未随仓库发布；574 次运行，1 次环境故障（API 重试过多）已按规则重跑。判据改为"先质量"：先看通过数，通过数相同才比成本。结果：**质量零下降**（20 个单元通过数全部相同），**token 持平**（合并 0.98 [0.93, 1.02]），脚本类与单对象编辑有收益（`script_file_refresh` 0.77、`script_attach` 0.80/0.88、`move_object` 0.84）。登记判定为**不通过**，原因只有三个单元的墙钟稳定回归；已定位到根文档一句"把 /health 和第一个调用写在同一条命令里"诱导被测方组合多调用命令并塞进多余的查找（两臂服务端调用耗时实测一致，行为无差异），改写该句并在速查表写明"不用先查对象"后，定向复筛通过；随后为修正版跑的完整评测（220 次）里三处墙钟回归全部消失，质量仍零下降、token 合并 0.97，但单对象编辑（`move_object`/热会话）因新措辞让被测方单独先探一次 `/health` 而多出一个回合（token 1.56），登记判定仍为不通过（事后核对发现宿主 `result.usage` 在少数运行里漏计一次调用，574 次里 8 次，其中就有这个单元的一次对照运行；按与逐条消息用量一致的 `modelUsage` 更正后该单元为 1.48 [0.87, 2.52]，不再是稳定回归，这次完整评测读为通过；登记判定按原样保留）——"开局探一次 `/health`"相对 round4 本身就有一个回合的成本，只有随首条请求写在同一条命令里、且明确不加其他调用才能抵消。按这一思路改写的第三版措辞已写入根文档（`auto` 须先确认的改动之前仍单独探查），并在单实例上做了 10 次轻量复核（描述性，不作判定）：全部通过，单对象编辑回到 2 个回合（token 30.6K，round4 30.0K，上一版 62.7K），没有再出现组合多调用或多余查找；多步批量任务里被测方仍常单独探查，调用数与上一版相同。随后试过把根文档再压 586 字节（只删维护者信息与重复内容，不改任何规则），同一实例上与未压缩版交替配对复核时，压缩版给 `gameobject_set_transform` 臆造了 `space` 参数（两次复核合计 6 次里 2 次；未压缩版 8 次、此前各版 40 次均为 0），已按事先定的规则回退，根文档维持 8189 字节。round4 的 0.32 倍结论不受影响：round5 的价值在精度与正确性，不在继续压 token。
+- **集成验证（round5）** — 两个 Unity 版本（6000.3.9f1 / 2022.3.62f2）编译 0 错；全量 EditMode 1477/1479（2 跳过）；v1 契约对比 round4：805 个技能无增减，参数零删零增，Outputs 只增（21 个技能），只有登记过的纠正性变化（5 个参数改为必填、8 个技能补 `tracksWorkflow`、`component_copy` 补 `mutatesScene`）；只读 `/skillcheck` 审计计数全部同步、结构检查干净；`check_locales`（1127 键三语对齐）、`check_meta_files`（280 个 GUID 唯一）、版本锚点与 frontmatter 检查通过；活体检查：一次调用移动物体并带回世界 / 局部坐标、显式写错属性零写入、未知 layer 报错、同批前向父引用、Agent 自写脚本经 `asset_refresh` 一条命令等完编译（重载期间 503 + 重试）。
+- **假绿防护（round6）** — 模块文档里级别写错的技能标题（`####` / `##`）会让那一节脱离一致性比对，现在直接报错；必填参数源码扫描改用显式的未匹配清单（原来允许静默漏掉 10% 的技能）；Outputs 契约、写入标记、必填参数扫描器各补一个反例夹具；`check_meta_files.py` / `check_locales.py` 扫到的文件少于 git 跟踪的同类文件时失败，并新增 `.github/scripts/tests/`；README / AGENTS.md / 根文档里引用的技能总数与分类表由测试与注册表逐项核对；dryRun / plan 的授权预览与真实执行在 3 个画像 × 3 个模式 × allowlist 有无 × 3 类技能上逐例一致。
+- **可选包真实路径测试（round6）** — 新增 `Tests/Editor/OptionalPackages/`：URP / Decal / Volume / PostProcess / Cinemachine（CM2 与 CM3）/ Timeline / Netcode / Addressables / HybridCLR / Behavior / DOTween Pro / PrimeTween / YooAsset / XR（XRI 2 与 3）/ ProBuilder（5 与 6）/ QFramework 共 87 个测试，每个模块覆盖创建、带读回的修改与查询，并在真实包上验证 round6 的修复；没装包的工程按探针技能声明的依赖整类忽略。两个一次性工程实测：6000.3 装齐注册表与 OpenUPM 包 80 个通过，2022.3（CM2 / XRI 2 / ProBuilder 5 / URP 14 / QFramework）52 个通过，均 0 失败、退出码 0；本地闸门按模块检查"实际通过"的下限，忽略一整类不再算绿。新增只能手动触发的 `.github/workflows/optional-packages.yml` 与 `nunit_floors.py`（尚未在 CI 实跑）。装齐全部可选包时，3 个"找缺包技能来测"的测试原来以"不确定"结束、让 Unity 退出码为 2，改为忽略。
+- **Windows 就绪的本地部分（round6）** — 带 UTF-8 BOM 的请求体（单次与批量）经实测照常解析，固定请求语料新增两条 BOM 请求锁住该行为；`DocExampleValidationTests` 能读 PowerShell `Invoke-RestMethod ... -Body` 的请求体、反引号续行与 `\"` 转义的 `curl.exe` 请求体，`references/windows.md` 的示例与其他文档一样逐条校验（注入错误键可被检出）。
+- **自更新隔离守卫（round6）** — `SelfUpdateBoundaryTests` 扫描 Editor 源码（带覆盖下限与反例）：`Editor/Versioning/` 以外出现 `LocalGitSync` / `GitCliRunner`、或 UI 调用未登记的 `LocalSelfUpdateService` 成员即失败。
+- **Windows beta 实机回归（2026-09-28）** — Windows Editor / Unity 2022.3.48f1c1 / URP 14.0.11，8090 本地包工程：修正后完整 EditMode **1602 项，1521 通过、0 失败、81 跳过、0 不确定**；两轮修改均编译成功并完成 domain reload。修正前已复现 Git 候选路径测试失败，以及材质创建、复制的父目录错误。清除外部 `PYTHONUTF8` / `PYTHONIOENCODING` 后 Python 检查测试 **24/24**；405 返回的 PowerShell 命令在 Windows PowerShell 5.1 实际调用成功。保留 Bash 命令和 Unix 进程测试分支；本轮未实跑 macOS、Unity 6，也未补 Windows junction 实测，跳过项不计为通过。
+- **发布前完整 CI 矩阵（2026-10-04）** — round6 之后首次跑完整 6 版本矩阵，暴露 4 个只在 CI 环境出现的问题，均只改测试：6000.5 上测试程序集一处 `EditorUtility.InstanceIDToObject` 已升为 error 级 obsolete、整个测试程序集编不过，改经 `UnityObjectIdUtility.EntityIdToObject`；一个批量 `$ref` 测试引用 `$0.instanceId`，而 6000.4+ 按设计只回 `entityId`（`instanceId` 为 0），改用 `$0.entityId`；5 个用 chmod 制造"不可写 / 不可读"的测试在 game-ci 容器里以 root 运行时无法制造拒绝，现在先探测 chmod 能否真的拒绝本进程、不能则忽略；Outputs 契约测试在 CI runner 上耗时 166–193 秒、超出 NUnit 默认 180 秒，超时上调到 600 秒。
+
 ## [2.8.4] - 2026-09-19
 
 > **面板拖窗卡顿收敛 + 设置抽屉开关修复 + Unity CLI 顾问文档对齐 beta.9 + 多实例连错防护** —— (1) 回应 #60 的 Windows 拖窗卡顿反馈：合并报告人的 PR #61——技能列表改为定高 `ListView` 虚拟化、拖窗期间轨道临时降级为减列切片，并把动画静默窗口与网格恢复解耦（根治 6000.x 双源重绘导致的轨道撕裂）；另把设置抽屉里两个错位的自绘开关换成标准 `Toggle`；(2) `unity-cli` 顾问文档从 `1.0.0-beta.5` 对齐到 `1.0.0-beta.9`，修正 beta6+ 下已经错误的"退出码 6 = 测试失败"表述，并把新出现的 `close` / `vcs` / `plugin` 等命令收进 DO NOT 清单。；(3) 多工程同开时的"连错编辑器"防护：每个 HTTP 响应带 `X-Unity-Instance` / `X-Unity-Project` 头，SKILL.md 首次握手要求核对 `projectName`，协议文档新增多实例选端口指引。

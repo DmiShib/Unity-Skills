@@ -15,6 +15,8 @@ namespace UnitySkills
     /// </summary>
     public static class UISkills
     {
+        private const string ParentEntityIdNote = "entityId of the parent; outranks parent and, unlike a parent name, never falls back to another Canvas.";
+
         // Cache TMP types to avoid repeated reflection
         private static Type _tmpTextType;
         private static Type _tmpInputFieldType;
@@ -106,7 +108,9 @@ namespace UnitySkills
             Tags = new[] { "canvas", "ugui", "overlay", "render-mode" },
             Outputs = new[] { "name", "instanceId", "renderMode" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateCanvas(string name = "Canvas", string renderMode = "ScreenSpaceOverlay")
+        public static object UICreateCanvas(string name = "Canvas",
+            [SkillParam("ScreenSpaceOverlay, ScreenSpaceCamera or WorldSpace (Unity's RenderMode enum names, case-insensitive).")]
+            string renderMode = "ScreenSpaceOverlay")
         {
             // Must be resolved before the Canvas is created. The old default branch silently produced a
             // ScreenSpaceOverlay canvas for any unrecognized value, so "Overlay" or "Camera" looked like it had taken effect.
@@ -137,9 +141,14 @@ namespace UnitySkills
             Tags = new[] { "panel", "ugui", "container", "background" },
             Outputs = new[] { "name", "instanceId", "parent" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreatePanel(string name = "Panel", string parent = null, float r = 1, float g = 1, float b = 1, float a = 0.5f)
+        public static object UICreatePanel(string name = "Panel", string parent = null,
+            [SkillParam("r/g/b/a: colour channels as 0-1 floats (not 0-255).")]
+            float r = 1, float g = 1, float b = 1, float a = 0.5f,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -165,9 +174,12 @@ namespace UnitySkills
             Tags = new[] { "button", "ugui", "interactive", "click" },
             Outputs = new[] { "name", "instanceId", "parent", "text" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateButton(string name = "Button", string parent = null, string text = "Button", float width = 160, float height = 30)
+        public static object UICreateButton(string name = "Button", string parent = null, string text = "Button", float width = 160, float height = 30,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -202,9 +214,14 @@ namespace UnitySkills
             Tags = new[] { "text", "ugui", "label", "tmp" },
             Outputs = new[] { "name", "instanceId", "parent", "usingTMP" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateText(string name = "Text", string parent = null, string text = "New Text", int fontSize = 14, float r = 0, float g = 0, float b = 0)
+        public static object UICreateText(string name = "Text", string parent = null, string text = "New Text", int fontSize = 14,
+            [SkillParam("r/g/b: colour channels as 0-1 floats (not 0-255).")]
+            float r = 0, float g = 0, float b = 0,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -227,9 +244,21 @@ namespace UnitySkills
             Tags = new[] { "image", "ugui", "sprite", "graphic" },
             Outputs = new[] { "name", "instanceId", "parent" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateImage(string name = "Image", string parent = null, string spritePath = null, float width = 100, float height = 100)
+        public static object UICreateImage(string name = "Image", string parent = null, string spritePath = null, float width = 100, float height = 100,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            // Resolved before anything is created: an unresolvable path used to yield a sprite-less Image and success.
+            Sprite sprite = null;
+            if (!string.IsNullOrEmpty(spritePath))
+            {
+                sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
+                if (sprite == null)
+                    return new { error = $"Sprite not found: {spritePath} (missing, or the texture is not imported as Sprite)" };
+            }
+
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -240,13 +269,8 @@ namespace UnitySkills
             rectTransform.sizeDelta = new Vector2(width, height);
 
             var image = go.AddComponent<Image>();
-
-            if (!string.IsNullOrEmpty(spritePath))
-            {
-                var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
-                if (sprite != null)
-                    image.sprite = sprite;
-            }
+            if (sprite != null)
+                image.sprite = sprite;
 
             Undo.RegisterCreatedObjectUndo(go, "Create Image");
             WorkflowManager.SnapshotObject(go, SnapshotType.Created);
@@ -254,14 +278,17 @@ namespace UnitySkills
             return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go), parent = parentGo.name };
         }
 
-        [UnitySkill("ui_create_batch", "Create multiple UI elements (Efficient). items: JSON array of {type, name, parent, text, width, height, ...}",
+        [UnitySkill("ui_create_batch", "Create multiple UI elements (Efficient). items: JSON array of {type, name, parent, parentEntityId, text, width, height, ...}",
             Category = SkillCategory.UI, Operation = SkillOperation.Create,
             Tags = new[] { "batch", "ugui", "bulk", "multiple" },
             Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
             RequiresInput = new[] { "items" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateBatch(string items)
+        public static object UICreateBatch(
+            [SkillParam("type: canvas/panel/button/text/image/inputfield/slider/toggle/dropdown/scrollview/rawimage/scrollbar; other fields match that type's ui_create_* parameters.")]
+            string items)
         {
+            var validTypes = new[] { "canvas", "panel", "button", "text", "image", "inputfield", "slider", "toggle", "dropdown", "scrollview", "rawimage", "scrollbar" };
             return BatchExecutor.Execute<BatchUIItem>(items, item =>
             {
                 object result;
@@ -271,40 +298,41 @@ namespace UnitySkills
                         result = UICreateCanvas(item.name, item.renderMode ?? "ScreenSpaceOverlay");
                         break;
                     case "panel":
-                        result = UICreatePanel(item.name, item.parent, item.r, item.g, item.b, item.a);
+                        result = UICreatePanel(item.name, item.parent, item.r, item.g, item.b, item.a, parentEntityId: item.parentEntityId);
                         break;
                     case "button":
-                        result = UICreateButton(item.name, item.parent, item.text ?? "Button", item.width, item.height);
+                        result = UICreateButton(item.name, item.parent, item.text ?? "Button", item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "text":
-                        result = UICreateText(item.name, item.parent, item.text ?? "Text", (int)item.fontSize, item.r, item.g, item.b);
+                        result = UICreateText(item.name, item.parent, item.text ?? "Text", (int)item.fontSize, item.r, item.g, item.b, parentEntityId: item.parentEntityId);
                         break;
                     case "image":
-                        result = UICreateImage(item.name, item.parent, item.spritePath, item.width, item.height);
+                        result = UICreateImage(item.name, item.parent, item.spritePath, item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "inputfield":
-                        result = UICreateInputField(item.name, item.parent, item.placeholder ?? "Enter text...", item.width, item.height);
+                        result = UICreateInputField(item.name, item.parent, item.placeholder ?? "Enter text...", item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "slider":
-                        result = UICreateSlider(item.name, item.parent, item.minValue, item.maxValue, item.value, item.width, item.height);
+                        result = UICreateSlider(item.name, item.parent, item.minValue, item.maxValue, item.value, item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "toggle":
-                        result = UICreateToggle(item.name, item.parent, item.label ?? "Toggle", item.isOn);
+                        result = UICreateToggle(item.name, item.parent, item.label ?? "Toggle", item.isOn, parentEntityId: item.parentEntityId);
                         break;
                     case "dropdown":
-                        result = UICreateDropdown(item.name, item.parent, item.options, item.width, item.height);
+                        result = UICreateDropdown(item.name, item.parent, item.options, item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "scrollview":
-                        result = UICreateScrollview(item.name, item.parent, item.width, item.height);
+                        result = UICreateScrollview(item.name, item.parent, item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "rawimage":
-                        result = UICreateRawImage(item.name, item.parent, item.texturePath, item.width, item.height);
+                        result = UICreateRawImage(item.name, item.parent, item.texturePath, item.width, item.height, parentEntityId: item.parentEntityId);
                         break;
                     case "scrollbar":
-                        result = UICreateScrollbar(item.name, item.parent, item.direction ?? "BottomToTop", item.value, item.size, (int)item.numberOfSteps);
+                        result = UICreateScrollbar(item.name, item.parent, item.direction ?? "BottomToTop", item.value, item.size, (int)item.numberOfSteps, parentEntityId: item.parentEntityId);
                         break;
                     default:
-                        throw new System.Exception($"Unknown UI type: {item.type}");
+                        result = SkillParamUtil.InvalidValueError(item.type, "type", validTypes, item.type);
+                        break;
                 }
                 return result;
             }, item => item.type);
@@ -315,6 +343,7 @@ namespace UnitySkills
             public string type { get; set; } // Button, Text, Image, etc.
             public string name { get; set; } = "UI Element";
             public string parent { get; set; }
+            public string parentEntityId { get; set; }
             public string text { get; set; }
             public float width { get; set; } = 100;
             public float height { get; set; } = 30;
@@ -343,9 +372,12 @@ namespace UnitySkills
             Tags = new[] { "inputfield", "ugui", "text-input", "tmp" },
             Outputs = new[] { "name", "instanceId", "parent", "placeholder", "usingTMP" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateInputField(string name = "InputField", string parent = null, string placeholder = "Enter text...", float width = 200, float height = 30)
+        public static object UICreateInputField(string name = "InputField", string parent = null, string placeholder = "Enter text...", float width = 200, float height = 30,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -446,9 +478,12 @@ namespace UnitySkills
             Tags = new[] { "slider", "ugui", "range", "interactive" },
             Outputs = new[] { "name", "instanceId", "parent", "minValue", "maxValue", "value" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateSlider(string name = "Slider", string parent = null, float minValue = 0, float maxValue = 1, float value = 0.5f, float width = 160, float height = 20)
+        public static object UICreateSlider(string name = "Slider", string parent = null, float minValue = 0, float maxValue = 1, float value = 0.5f, float width = 160, float height = 20,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -516,9 +551,12 @@ namespace UnitySkills
             Tags = new[] { "toggle", "ugui", "checkbox", "interactive" },
             Outputs = new[] { "name", "instanceId", "parent", "label", "isOn" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateToggle(string name = "Toggle", string parent = null, string label = "Toggle", bool isOn = false)
+        public static object UICreateToggle(string name = "Toggle", string parent = null, string label = "Toggle", bool isOn = false,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -569,15 +607,15 @@ namespace UnitySkills
             return new { success = true, name = go.name, entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go), parent = parentGo.name, label, isOn };
         }
 
-        [UnitySkill("ui_set_text", "Set text content on a UI Text element (supports name/instanceId/path)",
+        [UnitySkill("ui_set_text", "Set text content on a UI Text element (supports name/entityId/instanceId/path)",
             Category = SkillCategory.UI, Operation = SkillOperation.Modify,
             Tags = new[] { "text", "ugui", "content", "tmp" },
             Outputs = new[] { "name", "text", "usingTMP" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UISetText(string name = null, int instanceId = 0, string path = null, string text = null)
+        public static object UISetText(string name = null, int instanceId = 0, string path = null, string text = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             // Try TMP first if available
@@ -612,7 +650,10 @@ namespace UnitySkills
             Outputs = new[] { "count", "elements" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object UIFindAll(string uiType = null, int limit = 50)
+        public static object UIFindAll(
+            [SkillParam("Canvas, Button, Slider, Toggle, InputField, Text, Image, RawImage, RectTransform or Unknown (case-insensitive); omit for all types.")]
+            string uiType = null,
+            int limit = 50)
         {
             var canvases = FindHelper.FindAll<Canvas>();
             var results = new System.Collections.Generic.List<object>();
@@ -641,6 +682,17 @@ namespace UnitySkills
             }
 
             return new { count = results.Count, elements = results };
+        }
+
+        /// <summary>
+        /// The parent a new UI element goes under. A parentEntityId decides alone: one that names nothing is an error, while a
+        /// parent name that misses still falls back to the first Canvas, or a new one.
+        /// </summary>
+        private static (GameObject parent, object error) ResolveUiParent(string parentName, string parentEntityId)
+        {
+            if (UnityObjectIdUtility.IsGivenEntityId(parentEntityId))
+                return GameObjectFinder.FindOrError(entityId: parentEntityId);
+            return (FindOrCreateCanvas(parentName), null);
         }
 
         private static GameObject FindOrCreateCanvas(string parentName)
@@ -700,9 +752,9 @@ namespace UnitySkills
             Outputs = new[] { "name", "preset", "anchorMin", "anchorMax" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UISetAnchor(string name = null, int instanceId = 0, string path = null, string preset = "MiddleCenter", bool setPivot = true)
+        public static object UISetAnchor(string name = null, int instanceId = 0, string path = null, string preset = "MiddleCenter", bool setPivot = true, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var rect = go.GetComponent<RectTransform>();
@@ -746,7 +798,7 @@ namespace UnitySkills
             rect.anchorMax = anchorMax;
             if (setPivot) rect.pivot = pivot;
 
-            return new { success = true, name = go.name, preset, anchorMin = $"({anchorMin.x}, {anchorMin.y})", anchorMax = $"({anchorMax.x}, {anchorMax.y})" };
+            return new { success = true, name = go.name, preset, anchorMin = SkillParamUtil.FormatVector2(anchorMin), anchorMax = SkillParamUtil.FormatVector2(anchorMax) };
         }
 
         [UnitySkill("ui_set_rect", "Set RectTransform size, position, and padding (offsets)",
@@ -758,10 +810,12 @@ namespace UnitySkills
         public static object UISetRect(
             string name = null, int instanceId = 0, string path = null,
             float? width = null, float? height = null,
+            [SkillParam("posX/posY: RectTransform.anchoredPosition, not world position; omitted axes keep their current value.")]
             float? posX = null, float? posY = null,
-            float? left = null, float? right = null, float? top = null, float? bottom = null)
+            [SkillParam("left/right/top/bottom: RectTransform offsets from each edge, meaningful mainly when anchors are stretched; omitted sides keep their value.")]
+            float? left = null, float? right = null, float? top = null, float? bottom = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var rect = go.GetComponent<RectTransform>();
@@ -800,7 +854,7 @@ namespace UnitySkills
                 rect.offsetMax = max;
             }
 
-            return new { success = true, name = go.name, sizeDelta = $"({rect.sizeDelta.x}, {rect.sizeDelta.y})", anchoredPosition = $"({rect.anchoredPosition.x}, {rect.anchoredPosition.y})" };
+            return new { success = true, name = go.name, sizeDelta = SkillParamUtil.FormatVector2(rect.sizeDelta), anchoredPosition = SkillParamUtil.FormatVector2(rect.anchoredPosition) };
         }
 
         [UnitySkill("ui_get_rect_transform", "Get full RectTransform data for a UI element",
@@ -810,9 +864,9 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object UIGetRectTransform(string name = null, int instanceId = 0, string path = null)
+        public static object UIGetRectTransform(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var rect = go.GetComponent<RectTransform>();
@@ -829,19 +883,25 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UISetRectTransform(
             string name = null, int instanceId = 0, string path = null,
+            [SkillParam("anchorMinX/Y and anchorMaxX/Y: 0-1 fractions of the parent rect.")]
             float? anchorMinX = null, float? anchorMinY = null,
             float? anchorMaxX = null, float? anchorMaxY = null,
+            [SkillParam("pivotX/Y: 0-1 fractions of this object's own rect (0.5 = centre).")]
             float? pivotX = null, float? pivotY = null,
+            [SkillParam("anchoredPosX/Y/Z: anchoredPosition3D, the pivot's offset from the anchor point; localPosX/Y/Z is applied after and wins on the same axis.")]
             float? anchoredPosX = null, float? anchoredPosY = null, float? anchoredPosZ = null,
+            [SkillParam("sizeDeltaX/Y: size relative to the distance between the anchors (equals the size when the anchors coincide).")]
             float? sizeDeltaX = null, float? sizeDeltaY = null,
+            [SkillParam("offsetMinX/Y, offsetMaxX/Y: corner offsets from the anchors; applied last, so they win over sizeDelta/anchoredPosition/width/height on the same axis.")]
             float? offsetMinX = null, float? offsetMinY = null,
             float? offsetMaxX = null, float? offsetMaxY = null,
             float? localPosX = null, float? localPosY = null, float? localPosZ = null,
             float? localRotX = null, float? localRotY = null, float? localRotZ = null,
             float? localScaleX = null, float? localScaleY = null, float? localScaleZ = null,
-            float? width = null, float? height = null)
+            [SkillParam("width/height: rect size for the current anchors, applied after sizeDeltaX/Y and before offsetMinX/Y/offsetMaxX/Y.")]
+            float? width = null, float? height = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var rect = go.GetComponent<RectTransform>();
@@ -861,17 +921,19 @@ namespace UnitySkills
             return BuildRectTransformResult(go, rect);
         }
 
-        [UnitySkill("ui_set_rect_transform_batch", "Set full RectTransform data for multiple UI elements. items: JSON array of {name, instanceId, path, anchorMinX/Y, anchorMaxX/Y, pivotX/Y, anchoredPosX/Y/Z, sizeDeltaX/Y, offsetMinX/Y, offsetMaxX/Y, localPosX/Y/Z, localRotX/Y/Z, localScaleX/Y/Z, width, height}",
+        [UnitySkill("ui_set_rect_transform_batch", "Set full RectTransform data for multiple UI elements. items: JSON array of {name, instanceId, path, entityId, anchorMinX/Y, anchorMaxX/Y, pivotX/Y, anchoredPosX/Y/Z, sizeDeltaX/Y, offsetMinX/Y, offsetMaxX/Y, localPosX/Y/Z, localRotX/Y/Z, localScaleX/Y/Z, width, height}",
             Category = SkillCategory.UI, Operation = SkillOperation.Modify,
             Tags = new[] { "rect-transform", "ugui", "anchor", "offset", "layout", "batch" },
             Outputs = new[] { "name", "anchorMin", "anchorMax", "anchoredPosition3D" },
             RequiresInput = new[] { "items" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UISetRectTransformBatch(string items)
+        public static object UISetRectTransformBatch(
+            [SkillParam("JSON array mirroring ui_set_rect_transform's parameters per item: name|instanceId|path|entityId plus the same anchor/pivot/size/offset/local fields.")]
+            string items)
         {
             return BatchExecutor.Execute<BatchRectTransformItem>(items, item =>
             {
-                var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path);
+                var (go, error) = GameObjectFinder.FindOrError(item.name, item.instanceId, item.path, entityId: item.entityId);
                 if (error != null) throw new Exception("Object not found");
 
                 var rect = go.GetComponent<RectTransform>();
@@ -889,7 +951,7 @@ namespace UnitySkills
 
                 EditorUtility.SetDirty(rect);
                 return BuildRectTransformResult(go, rect);
-            }, item => item.name ?? item.path ?? item.instanceId.ToString());
+            }, item => item.name ?? item.path ?? item.entityId ?? item.instanceId.ToString());
         }
 
         [UnitySkill("ui_layout_children", "Arrange child UI elements in a layout (Vertical, Horizontal, Grid)",
@@ -903,9 +965,9 @@ namespace UnitySkills
             float spacing = 10f,
             float paddingLeft = 0, float paddingRight = 0, float paddingTop = 0, float paddingBottom = 0,
             int gridColumns = 3,
-            bool childForceExpandWidth = false, bool childForceExpandHeight = false)
+            bool childForceExpandWidth = false, bool childForceExpandHeight = false, string entityId = null)
         {
-            var (parentGo, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (parentGo, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             var rect = parentGo.GetComponent<RectTransform>();
@@ -1090,9 +1152,12 @@ namespace UnitySkills
             Tags = new[] { "dropdown", "ugui", "select", "options" },
             Outputs = new[] { "name", "instanceId", "parent", "optionCount" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateDropdown(string name = "Dropdown", string parent = null, string options = null, float width = 160, float height = 30)
+        public static object UICreateDropdown(string name = "Dropdown", string parent = null, string options = null, float width = 160, float height = 30,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -1264,12 +1329,16 @@ namespace UnitySkills
             string name = "ScrollView", string parent = null,
             float width = 300, float height = 200,
             bool horizontal = false, bool vertical = true,
-            string movementType = "Elastic")
+            [SkillParam("Unrestricted, Elastic or Clamped (ScrollRect.MovementType, case-insensitive).")]
+            string movementType = "Elastic",
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
             if (!SkillParamUtil.TryParseRequiredEnum<ScrollRect.MovementType>(movementType, "movementType", out var mt, out var movementTypeError))
                 return movementTypeError;
 
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -1319,9 +1388,21 @@ namespace UnitySkills
             Tags = new[] { "rawimage", "ugui", "texture", "render-texture" },
             Outputs = new[] { "name", "instanceId", "parent", "hasTexture" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object UICreateRawImage(string name = "RawImage", string parent = null, string texturePath = null, float width = 100, float height = 100)
+        public static object UICreateRawImage(string name = "RawImage", string parent = null, string texturePath = null, float width = 100, float height = 100,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
-            var parentGo = FindOrCreateCanvas(parent);
+            // Same as ui_create_image: an unresolvable path used to create a texture-less RawImage (hasTexture:false only).
+            Texture texture = null;
+            if (!string.IsNullOrEmpty(texturePath))
+            {
+                texture = AssetDatabase.LoadAssetAtPath<Texture>(texturePath);
+                if (texture == null)
+                    return new { error = $"Texture not found: {texturePath}" };
+            }
+
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -1332,13 +1413,8 @@ namespace UnitySkills
             rectTransform.sizeDelta = new Vector2(width, height);
 
             var rawImage = go.AddComponent<RawImage>();
-
-            if (!string.IsNullOrEmpty(texturePath))
-            {
-                var texture = AssetDatabase.LoadAssetAtPath<Texture>(texturePath);
-                if (texture != null)
-                    rawImage.texture = texture;
-            }
+            if (texture != null)
+                rawImage.texture = texture;
 
             Undo.RegisterCreatedObjectUndo(go, "Create RawImage");
             WorkflowManager.SnapshotObject(go, SnapshotType.Created);
@@ -1353,14 +1429,18 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UICreateScrollbar(
             string name = "Scrollbar", string parent = null,
-            string direction = "BottomToTop", float value = 0, float size = 0.2f, int numberOfSteps = 0)
+            [SkillParam("LeftToRight, RightToLeft, TopToBottom or BottomToTop (case-insensitive); also selects the bar's long axis (horizontal vs vertical).")]
+            string direction = "BottomToTop", float value = 0, float size = 0.2f, int numberOfSteps = 0,
+            [SkillParam(ParentEntityIdNote)] string parentEntityId = null)
         {
             // Resolve first: direction also determines the sizeDelta axis below, so a parse failure would
             // produce a scrollbar sized on one axis but laid out along the other.
             if (!SkillParamUtil.TryParseRequiredEnum<Scrollbar.Direction>(direction, "direction", out var dir, out var directionError))
                 return directionError;
 
-            var parentGo = FindOrCreateCanvas(parent);
+            var (parentGo, parentError) = ResolveUiParent(parent, parentEntityId);
+            if (parentError != null)
+                return parentError;
             if (parentGo == null)
                 return new { error = "Parent not found and could not create Canvas" };
 
@@ -1416,11 +1496,15 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UISetImage(
             string name = null, int instanceId = 0, string path = null,
+            [SkillParam("Simple, Sliced, Tiled or Filled (Image.Type, case-insensitive).")]
             string type = null,
-            string fillMethod = null, float? fillAmount = null, bool? fillClockwise = null, int? fillOrigin = null,
-            bool? preserveAspect = null, string spritePath = null, float? pixelsPerUnitMultiplier = null)
+            [SkillParam("Horizontal, Vertical, Radial90, Radial180 or Radial360 (case-insensitive); only affects rendering when type=Filled.")]
+            string fillMethod = null, float? fillAmount = null, bool? fillClockwise = null,
+            [SkillParam("Meaning depends on fillMethod: an index (0-3) into that method's own Origin enum (e.g. OriginHorizontal for Horizontal).")]
+            int? fillOrigin = null,
+            bool? preserveAspect = null, string spritePath = null, float? pixelsPerUnitMultiplier = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var image = go.GetComponent<Image>();
@@ -1481,9 +1565,9 @@ namespace UnitySkills
             float? minWidth = null, float? minHeight = null,
             float? preferredWidth = null, float? preferredHeight = null,
             float? flexibleWidth = null, float? flexibleHeight = null,
-            bool? ignoreLayout = null, int? layoutPriority = null)
+            bool? ignoreLayout = null, int? layoutPriority = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var layout = go.GetComponent<LayoutElement>() ?? Undo.AddComponent<LayoutElement>(go);
@@ -1517,10 +1601,11 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UIAddCanvasGroup(
             string name = null, int instanceId = 0, string path = null,
+            [SkillParam("0-1 float (not 0-255).")]
             float? alpha = null, bool? interactable = null,
-            bool? blocksRaycasts = null, bool? ignoreParentGroups = null)
+            bool? blocksRaycasts = null, bool? ignoreParentGroups = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var group = go.GetComponent<CanvasGroup>();
@@ -1553,7 +1638,7 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UIAddMask(
             string name = null, int instanceId = 0, string path = null,
-            string maskType = "RectMask2D", bool showMaskGraphic = true)
+            string maskType = "RectMask2D", bool showMaskGraphic = true, string entityId = null)
         {
             // Validate before touching the GameObject: the old else branch treated any value other than "Mask"
             // as RectMask2D, so a typo like "BogusMask" would silently add a RectMask2D while echoing that invalid string back.
@@ -1561,7 +1646,7 @@ namespace UnitySkills
             if (!validMaskTypes.Any(v => string.Equals(v, maskType, StringComparison.OrdinalIgnoreCase)))
                 return SkillParamUtil.InvalidValueError(maskType, "maskType", validMaskTypes);
 
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             WorkflowManager.SnapshotObject(go);
@@ -1594,13 +1679,20 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UIAddOutline(
             string name = null, int instanceId = 0, string path = null,
+            [SkillParam("Outline or Shadow (case-insensitive); any other value is rejected.")]
             string effectType = "Outline",
+            [SkillParam("r/g/b/a: colour channels as 0-1 floats (not 0-255).")]
             float r = 0, float g = 0, float b = 0, float a = 0.5f,
             float distanceX = 1, float distanceY = -1,
-            bool useGraphicAlpha = true)
+            bool useGraphicAlpha = true, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
+
+            bool isShadow = effectType.Equals("Shadow", StringComparison.OrdinalIgnoreCase);
+            bool isOutline = effectType.Equals("Outline", StringComparison.OrdinalIgnoreCase);
+            if (!isShadow && !isOutline)
+                return SkillParamUtil.InvalidValueError(effectType, "effectType", new[] { "Outline", "Shadow" });
 
             WorkflowManager.SnapshotObject(go);
             Undo.RecordObject(go, "Add Effect");
@@ -1608,13 +1700,16 @@ namespace UnitySkills
             var effectColor = new Color(r, g, b, a);
             var effectDistance = new Vector2(distanceX, distanceY);
 
+            // Outline is a subclass of Shadow, so a single reference reads back whichever was added.
+            Shadow addedEffect;
             string applied;
-            if (effectType.Equals("Shadow", StringComparison.OrdinalIgnoreCase))
+            if (isShadow)
             {
                 var shadow = Undo.AddComponent<Shadow>(go);
                 shadow.effectColor = effectColor;
                 shadow.effectDistance = effectDistance;
                 shadow.useGraphicAlpha = useGraphicAlpha;
+                addedEffect = shadow;
                 applied = "Shadow";
             }
             else
@@ -1623,10 +1718,17 @@ namespace UnitySkills
                 outline.effectColor = effectColor;
                 outline.effectDistance = effectDistance;
                 outline.useGraphicAlpha = useGraphicAlpha;
+                addedEffect = outline;
                 applied = "Outline";
             }
 
-            return new { success = true, name = go.name, effectType = applied, effectColor = $"({r},{g},{b},{a})", effectDistance = $"({distanceX},{distanceY})" };
+            return new {
+                success = true,
+                name = go.name,
+                effectType = applied,
+                effectColor = $"({addedEffect.effectColor.r},{addedEffect.effectColor.g},{addedEffect.effectColor.b},{addedEffect.effectColor.a})",
+                effectDistance = $"({addedEffect.effectDistance.x},{addedEffect.effectDistance.y})"
+            };
         }
 
         [UnitySkill("ui_configure_selectable", "Configure Selectable properties (transition, colors, navigation) on a UI element",
@@ -1637,17 +1739,20 @@ namespace UnitySkills
             TracksWorkflow = true, MutatesScene = true)]
         public static object UIConfigureSelectable(
             string name = null, int instanceId = 0, string path = null,
+            [SkillParam("None, ColorTint, SpriteSwap or Animation (Selectable.Transition, case-insensitive).")]
             string transition = null,
             bool? interactable = null,
+            [SkillParam("None, Horizontal, Vertical, Automatic or Explicit (Navigation.Mode, case-insensitive).")]
             string navigationMode = null,
             // ColorBlock properties. Each channel (including alpha) defaults to the block's current value — see the TryMergeColor calls below.
+            [SkillParam("normalR/G/B/A, highlightedR/G/B/A, pressedR/G/B/A, disabledR/G/B/A: 0-1 floats; each omitted channel keeps the ColorBlock's current value.")]
             float? normalR = null, float? normalG = null, float? normalB = null, float? normalA = null,
             float? highlightedR = null, float? highlightedG = null, float? highlightedB = null, float? highlightedA = null,
             float? pressedR = null, float? pressedG = null, float? pressedB = null, float? pressedA = null,
             float? disabledR = null, float? disabledG = null, float? disabledB = null, float? disabledA = null,
-            float? colorMultiplier = null, float? fadeDuration = null)
+            float? colorMultiplier = null, float? fadeDuration = null, string entityId = null)
         {
-            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path);
+            var (go, error) = GameObjectFinder.FindOrError(name, instanceId, path, entityId: entityId);
             if (error != null) return error;
 
             var selectable = go.GetComponent<Selectable>();
@@ -1834,6 +1939,7 @@ namespace UnitySkills
         private class BatchRectTransformItem
         {
             public string name { get; set; }
+            public string entityId { get; set; }
             public int instanceId { get; set; }
             public string path { get; set; }
             public float? anchorMinX { get; set; }

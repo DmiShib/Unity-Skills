@@ -60,7 +60,7 @@ namespace UnitySkills
                 workflow = new
                 {
                     activeTaskCount = hist?.tasks?.Count ?? 0,
-                    undoneTaskCount = hist?.undoneStack?.Count ?? 0,
+                    undoableRestoreCount = WorkflowManager.GetUndoableRestores().Count,
                     recentTasks = recent,
                 };
             }
@@ -80,6 +80,7 @@ namespace UnitySkills
                 version = SkillsLogger.Version,
                 unityVersion = Application.unityVersion,
                 requireConfirmation = ConfirmationTokenService.RequireConfirmation,
+                dryRunPolicy = DryRunPolicyService.CurrentWire,
             };
 
             object recentJobs = null;

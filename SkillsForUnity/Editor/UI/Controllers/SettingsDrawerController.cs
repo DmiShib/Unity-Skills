@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -28,6 +28,14 @@ namespace UnitySkills
             SkillsOperatingMode.Bypass,
         };
 
+        // Same position-for-position mapping for the dryRun policy dropdown, whose choices are localized.
+        private static readonly DryRunPolicy[] _dryRunPolicyOrder = new[]
+        {
+            DryRunPolicy.Off,
+            DryRunPolicy.HighRisk,
+            DryRunPolicy.AllWrites,
+        };
+
         private readonly VisualElement _root;
         private readonly UnitySkillsWindow _window;
 
@@ -54,6 +62,10 @@ namespace UnitySkills
         private Label         _confirmLabel;
         private Toggle        _confirmToggle;
         private Label         _confirmHint;
+        private Label         _dryRunPolicyLabel;
+        private DropdownField _dryRunPolicyDropdown;
+        private Label         _dryRunPolicyHint;
+        private Label         _dryRunPolicyExplain;
         private VisualElement _pendingSection;
         private Label         _pendingTitle;
         private VisualElement _pendingList;
@@ -78,6 +90,8 @@ namespace UnitySkills
         private Label         _tabVisibleAnalyticsLabel;
         private Toggle        _tabVisibleAnalyticsToggle;
         private VisualElement _rowTabVisibleAnalytics;
+        private Label         _tabVisibleEvaluationLabel;
+        private Toggle        _tabVisibleEvaluationToggle;
 
         // AI tools group
         private Label  _agentSyncGroupTitle;
@@ -113,10 +127,14 @@ namespace UnitySkills
         private Label         _updateNotificationsHint;
         private Label         _updateCheckLabel;
         private Button        _updateCheckBtn;
+        private Label         _updateModeHint;
         private Label         _updateCheckStatus;
         private Toggle        _telemetryToggle;
         private Label         _telemetryLabel;
         private Label         _telemetryHint;
+        private Toggle        _testablesToggle;
+        private Label         _testablesLabel;
+        private Label         _testablesHint;
         // Stats group
         private Label  _statsGroupTitle;
         private Label  _statsHint;
@@ -170,6 +188,7 @@ namespace UnitySkills
             SkillsModeManager.OnChanged -= RefreshPermissionsUi;
             TabVisibilitySettings.OnChanged -= SyncTabVisibilityUi;
             SkillTelemetryService.OnChanged -= SyncTabVisibilityUi;
+            DryRunPolicyService.OnChanged -= RefreshDryRunPolicyUi;
             VersionCheckService.CheckCompleted -= OnStableCheckCompleted;
         }
 
@@ -202,6 +221,10 @@ namespace UnitySkills
             _confirmLabel        = _drawerContainer.Q<Label>("confirm-label");
             _confirmToggle       = _drawerContainer.Q<Toggle>("confirm-toggle");
             _confirmHint         = _drawerContainer.Q<Label>("confirm-hint");
+            _dryRunPolicyLabel    = _drawerContainer.Q<Label>("dryrun-policy-label");
+            _dryRunPolicyDropdown = _drawerContainer.Q<DropdownField>("dryrun-policy-dropdown");
+            _dryRunPolicyHint     = _drawerContainer.Q<Label>("dryrun-policy-hint");
+            _dryRunPolicyExplain  = _drawerContainer.Q<Label>("dryrun-policy-explain");
             _pendingSection      = _drawerContainer.Q<VisualElement>("perm-pending-section");
             _pendingTitle        = _drawerContainer.Q<Label>("perm-pending-title");
             _pendingList         = _drawerContainer.Q<VisualElement>("perm-pending-list");
@@ -226,6 +249,8 @@ namespace UnitySkills
             _tabVisibleAnalyticsLabel = _drawerContainer.Q<Label>("tab-visible-analytics-label");
             _tabVisibleAnalyticsToggle= _drawerContainer.Q<Toggle>("tab-visible-analytics-toggle");
             _rowTabVisibleAnalytics   = _drawerContainer.Q<VisualElement>("row-tab-visible-analytics");
+            _tabVisibleEvaluationLabel = _drawerContainer.Q<Label>("tab-visible-evaluation-label");
+            _tabVisibleEvaluationToggle = _drawerContainer.Q<Toggle>("tab-visible-evaluation-toggle");
 
             _agentSyncGroupTitle = _drawerContainer.Q<Label>("group-agent-sync-title");
             _agentAutoSyncToggle = _drawerContainer.Q<Toggle>("agent-autosync-toggle");
@@ -256,10 +281,14 @@ namespace UnitySkills
             _updateNotificationsHint   = _drawerContainer.Q<Label>("update-notifications-hint");
             _updateCheckLabel  = _drawerContainer.Q<Label>("update-check-label");
             _updateCheckBtn    = _drawerContainer.Q<Button>("update-check-btn");
+            _updateModeHint    = _drawerContainer.Q<Label>("update-mode-hint");
             _updateCheckStatus = _drawerContainer.Q<Label>("update-check-status");
             _telemetryToggle   = _drawerContainer.Q<Toggle>("telemetry-toggle");
             _telemetryLabel    = _drawerContainer.Q<Label>("telemetry-label");
             _telemetryHint     = _drawerContainer.Q<Label>("telemetry-hint");
+            _testablesToggle   = _drawerContainer.Q<Toggle>("testables-toggle");
+            _testablesLabel    = _drawerContainer.Q<Label>("testables-label");
+            _testablesHint     = _drawerContainer.Q<Label>("testables-hint");
             _statsGroupTitle = _drawerContainer.Q<Label>("group-stats-title");
             _statsHint       = _drawerContainer.Q<Label>("stats-hint");
             _statsResetBtn   = _drawerContainer.Q<Button>("stats-reset-btn");
@@ -296,6 +325,9 @@ namespace UnitySkills
                     ConfirmationTokenService.RequireConfirmation = evt.newValue;
                 });
 
+            if (_dryRunPolicyDropdown != null)
+                _dryRunPolicyDropdown.RegisterValueChangedCallback(evt => ApplyDryRunPolicyChoice(evt.newValue));
+
             if (_tabVisibleSkillsToggle != null)
                 _tabVisibleSkillsToggle.RegisterValueChangedCallback(evt => TabVisibilitySettings.SetUserPreference("skills", evt.newValue));
             if (_tabVisibleAiConfigToggle != null)
@@ -306,10 +338,13 @@ namespace UnitySkills
                 _tabVisibleHistoryToggle.RegisterValueChangedCallback(evt => TabVisibilitySettings.SetUserPreference("history", evt.newValue));
             if (_tabVisibleAnalyticsToggle != null)
                 _tabVisibleAnalyticsToggle.RegisterValueChangedCallback(evt => TabVisibilitySettings.SetUserPreference("analytics", evt.newValue));
+            if (_tabVisibleEvaluationToggle != null)
+                _tabVisibleEvaluationToggle.RegisterValueChangedCallback(evt => TabVisibilitySettings.SetUserPreference("evaluation", evt.newValue));
 
             SkillsModeManager.OnChanged += RefreshPermissionsUi;
             TabVisibilitySettings.OnChanged += SyncTabVisibilityUi;
             SkillTelemetryService.OnChanged += SyncTabVisibilityUi;
+            DryRunPolicyService.OnChanged += RefreshDryRunPolicyUi;
 
             if (_allowlistClearBtn != null)
                 _allowlistClearBtn.clicked += () => SkillsModeManager.ClearAllowlist();
@@ -406,6 +441,13 @@ namespace UnitySkills
                     TabVisibilitySettings.NotifyChanged();
                 });
 
+            if (_testablesToggle != null)
+                _testablesToggle.RegisterValueChangedCallback(evt =>
+                {
+                    PackageManagerHelper.SetExposeTestsInTestRunner(evt.newValue);
+                    SyncSettingSwitches();
+                });
+
             if (_statsResetBtn != null)
                 _statsResetBtn.clicked += () =>
                 {
@@ -478,6 +520,7 @@ namespace UnitySkills
             _tabVisibleUnityCliToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("unitycli"));
             _tabVisibleHistoryToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("history"));
             _tabVisibleAnalyticsToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("analytics"));
+            _tabVisibleEvaluationToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("evaluation"));
         }
 
         public void Open()
@@ -487,6 +530,7 @@ namespace UnitySkills
             _shortcutsController?.Refresh();
             RefreshPermissionsUi();
             SyncTabVisibilityUi();
+            SyncSettingSwitches();
             RefreshLocalization();
             // The binding state may have just changed in UnityCliWindow, so fetch the latest when opening the drawer.
 
@@ -564,6 +608,18 @@ namespace UnitySkills
                 _panelApprovalHint.text = SkillsLocalization.Get("perm_require_panel_approval_hint");
             if (_confirmLabel != null) _confirmLabel.text = SkillsLocalization.Get("drawer_confirm_label");
             if (_confirmHint != null) _confirmHint.text = SkillsLocalization.Get("drawer_confirm_hint");
+            if (_dryRunPolicyLabel != null) _dryRunPolicyLabel.text = SkillsLocalization.Get("dryrun_policy_label");
+            if (_dryRunPolicyDropdown != null)
+            {
+                _dryRunPolicyDropdown.choices = new List<string>
+                {
+                    SkillsLocalization.Get("dryrun_policy_off"),
+                    SkillsLocalization.Get("dryrun_policy_high_risk"),
+                    SkillsLocalization.Get("dryrun_policy_all_writes"),
+                };
+            }
+            RefreshDryRunPolicyUi();
+            if (_dryRunPolicyExplain != null) _dryRunPolicyExplain.text = SkillsLocalization.Get("dryrun_policy_explain");
             if (_allowlistClearBtn != null) _allowlistClearBtn.text = SkillsLocalization.Get("perm_allowlist_clear_all");
             if (_allowlistAddBtn != null) _allowlistAddBtn.text = SkillsLocalization.Get("perm_add_skill_btn");
             if (_viewAuditBtn != null) _viewAuditBtn.text = SkillsLocalization.Get("perm_view_audit_log");
@@ -575,6 +631,7 @@ namespace UnitySkills
             if (_tabVisibleUnityCliLabel != null) _tabVisibleUnityCliLabel.text = SkillsLocalization.Get("tab_unity_cli");
             if (_tabVisibleHistoryLabel != null) _tabVisibleHistoryLabel.text = SkillsLocalization.Get("tab_history");
             if (_tabVisibleAnalyticsLabel != null) _tabVisibleAnalyticsLabel.text = SkillsLocalization.Get("tab_analytics");
+            if (_tabVisibleEvaluationLabel != null) _tabVisibleEvaluationLabel.text = SkillsLocalization.Get("tab_evaluation");
 
             if (_agentSyncGroupTitle != null)
                 _agentSyncGroupTitle.text = SkillsLocalization.Get("drawer_section_agent_sync");
@@ -620,11 +677,17 @@ namespace UnitySkills
             // re-resolve here in every state -- including a check or update that is still in flight.
             ApplyUpdateCheckButtonText();
             ApplyUpdateCheckStatus();
+            ApplyUpdateModeHint();
 
             if (_telemetryLabel != null)
                 _telemetryLabel.text = SkillsLocalization.Get("drawer_telemetry_label");
             if (_telemetryHint != null)
                 _telemetryHint.text = SkillsLocalization.Get("drawer_telemetry_hint");
+
+            if (_testablesLabel != null)
+                _testablesLabel.text = SkillsLocalization.Get("drawer_testables_label");
+            if (_testablesHint != null)
+                _testablesHint.text = SkillsLocalization.Get("drawer_testables_hint");
 
             if (_statsHint     != null) _statsHint.text     = SkillsLocalization.Get("drawer_stats_hint");
             if (_statsResetBtn != null) _statsResetBtn.text = SkillsLocalization.Get("drawer_reset_stats_btn");
@@ -653,6 +716,7 @@ namespace UnitySkills
         {
             _updateNotificationsToggle?.SetValueWithoutNotify(VersionCheckService.NotificationsEnabled);
             _telemetryToggle?.SetValueWithoutNotify(SkillTelemetryService.Enabled);
+            _testablesToggle?.SetValueWithoutNotify(PackageManagerHelper.IsExposedInTestRunner());
         }
 
         // ===== Package update check (two-step: check first, then update on a second click) =====
@@ -672,6 +736,8 @@ namespace UnitySkills
         private string _updateCheckStatusKey;     // null while no status line is shown
         private string _updateCheckStatusArgKey;  // {0} resolved from another key
         private string _updateCheckStatusArgText; // {0} taken verbatim (upstream Package Manager text)
+        private string _updateModeHintKey;        // null hides the update-method line
+        private string _updateModeHintArg;        // branch or tag of a git clone, verbatim
 
         private string UpdateCheckTargetText => _updateCheckTargetKey != null
             ? SkillsLocalization.Get(_updateCheckTargetKey)
@@ -703,10 +769,21 @@ namespace UnitySkills
             _updateCheckState = UpdateCheckState.Checking;
             _updateCheckBtn?.SetEnabled(false);
             SetUpdateCheckStatus("update_check_checking");
+            if (_updateCheckKind != PackageManagerHelper.SelfInstallKind.Local)
+            {
+                _updateModeHintKey = null;
+                ApplyUpdateModeHint();
+            }
 
             if (_updateCheckKind == PackageManagerHelper.SelfInstallKind.Beta)
             {
                 VersionCheckService.FetchBetaHeadSha(OnBetaHeadFetched);
+            }
+            else if (_updateCheckKind == PackageManagerHelper.SelfInstallKind.Local)
+            {
+                // A beta clone fast-forwards branch commits; main and detached-tag clones check against
+                // releases/latest and update by official release tag, while archives compare release numbers.
+                LocalSelfUpdateService.Check(OnLocalCheckCompleted);
             }
             else
             {
@@ -720,19 +797,92 @@ namespace UnitySkills
             VersionCheckService.CheckCompleted -= OnStableCheckCompleted;
             if (_updateCheckState != UpdateCheckState.Checking) return;
 
-            var release = VersionCheckService.LatestRelease;
-            if (release != null &&
-                VersionCheckService.TryCompareVersions(release.Version, SkillsLogger.Version, out var comparison) &&
-                comparison > 0)
+            switch (VersionCheckService.EvaluateManualCheck(
+                VersionCheckService.LastCheckSucceeded,
+                VersionCheckService.LatestRelease,
+                SkillsLogger.Version,
+                out var newerVersion))
             {
-                // Manual checks ignore the dismissed banner version on purpose.
-                _updateCheckVersion = release.Version;
-                EnterReadyState(null, "v" + release.Version);
+                case VersionCheckService.CheckVerdict.Failed:
+                    EnterIdleState("update_check_failed_fmt", argKey: "update_check_reason_network");
+                    break;
+                case VersionCheckService.CheckVerdict.UpdateAvailable:
+                    // Manual checks ignore the dismissed banner version on purpose.
+                    _updateCheckVersion = newerVersion;
+                    EnterReadyState(null, "v" + newerVersion);
+                    break;
+                default:
+                    EnterIdleState("update_check_latest");
+                    break;
             }
-            else
+        }
+
+        private void OnLocalCheckCompleted(LocalUpdateResult result)
+        {
+            if (_updateCheckState != UpdateCheckState.Checking) return;
+
+            SetUpdateModeHint(result.Probe);
+            switch (result.Outcome)
             {
-                EnterIdleState("update_check_latest");
+                case LocalUpdateOutcome.UpdateAvailable:
+                    // Git targets are language-neutral literals ("beta @ 1a2b3c4", "v2.9.0"); beta fast-forwards
+                    // commits and ignores the version.
+                    _updateCheckVersion = null;
+                    EnterReadyState(null, result.TargetLabel);
+                    break;
+                case LocalUpdateOutcome.AlreadyUpToDate:
+                    EnterIdleState("update_check_latest");
+                    break;
+                case LocalUpdateOutcome.ReleaseCheckRequired:
+                    VersionCheckService.CheckCompleted += OnStableCheckCompleted;
+                    VersionCheckService.StartCheck(force: true);
+                    break;
+                default:
+                    // Checking only reports; the dialogs belong to an actual update attempt.
+                    EnterIdleState("update_check_failed_fmt", argKey: SelfUpdateFeedback.ReasonKey(result.Outcome));
+                    break;
             }
+        }
+
+        private void OnLocalUpdateCompleted(LocalUpdateResult result)
+        {
+            if (_updateCheckState != UpdateCheckState.Updating) return;
+
+            if (result.Probe != null) SetUpdateModeHint(result.Probe);
+            switch (result.Outcome)
+            {
+                case LocalUpdateOutcome.Updated:
+                    // The package change triggers a domain reload that tears this UI down anyway.
+                    SetUpdateCheckStatus(SelfUpdateFeedback.DoneStatusKey(result, out var backupPath), argText: backupPath);
+                    break;
+                case LocalUpdateOutcome.AlreadyUpToDate:
+                    EnterIdleState("update_check_latest");
+                    break;
+                case LocalUpdateOutcome.Cancelled:
+                    EnterIdleState("update_check_cancelled");
+                    break;
+                default:
+                    EnterIdleState("update_check_failed_fmt", argKey: SelfUpdateFeedback.ReasonKey(result.Outcome));
+                    SelfUpdateFeedback.ShowRefusalDialog(result);
+                    break;
+            }
+        }
+
+        private void SetUpdateModeHint(LocalUpdateProbe probe)
+        {
+            _updateModeHintKey = SelfUpdateFeedback.ModeHintKey(probe, out _updateModeHintArg);
+            ApplyUpdateModeHint();
+        }
+
+        private void ApplyUpdateModeHint()
+        {
+            if (_updateModeHint == null) return;
+            _updateModeHint.SetVisible(_updateModeHintKey != null);
+            _updateModeHint.text = _updateModeHintKey == null
+                ? string.Empty
+                : _updateModeHintArg == null
+                    ? SkillsLocalization.Get(_updateModeHintKey)
+                    : SkillsLocalization.Get(_updateModeHintKey, _updateModeHintArg);
         }
 
         private void OnBetaHeadFetched(string sha)
@@ -768,27 +918,10 @@ namespace UnitySkills
 
             if (_updateCheckKind == PackageManagerHelper.SelfInstallKind.Local)
             {
-                // Local (file:/embedded) installs download the repo archive and swap directories
-                // instead of asking the Package Manager to rewrite the manifest.
-                LocalSelfUpdateService.Start(_updateCheckVersion, (success, message) =>
-                {
-                    if (_updateCheckState != UpdateCheckState.Updating) return;
-                    if (success)
-                    {
-                        // The package swap triggers a domain reload that tears this UI down anyway.
-                        SetUpdateCheckStatus("update_check_done");
-                    }
-                    else if (message == LocalSelfUpdateService.CancelledMessage)
-                    {
-                        EnterIdleState("update_check_cancelled");
-                    }
-                    else
-                    {
-                        EnterIdleState("update_check_failed_fmt",
-                            argKey: ResolveFailureReasonKey(message),
-                            argText: message);
-                    }
-                });
+                // Local (file:/embedded) installs update on disk -- main and detached-tag clones move to the release
+                // tag, beta clones fast-forward commits, and archives swap the folder -- instead of rewriting
+                // manifest.json.
+                LocalSelfUpdateService.Start(_updateCheckVersion, OnLocalUpdateCompleted);
                 return;
             }
 
@@ -819,10 +952,6 @@ namespace UnitySkills
             if (string.IsNullOrEmpty(message)) return "update_check_reason_unknown";
             if (message == PackageManagerHelper.BusyMessage) return "update_check_reason_busy";
             if (message == PackageManagerHelper.UnknownErrorMessage) return "update_check_reason_unknown";
-            if (message == LocalSelfUpdateService.NetworkErrorMessage) return "update_check_reason_network";
-            if (message == LocalSelfUpdateService.DiskErrorMessage) return "update_check_reason_disk";
-            if (message == LocalSelfUpdateService.InvalidPackageErrorMessage) return "update_check_reason_invalid";
-            if (message == LocalSelfUpdateService.PackageRootNotFoundMessage) return "update_check_reason_path";
             return null;
         }
 
@@ -902,6 +1031,38 @@ namespace UnitySkills
             _modeDropdown.SetValueWithoutNotify(_modeDropdown.choices[idx]);
         }
 
+        // The index is looked up back into the enum via _dryRunPolicyOrder, not through the localized text.
+        private void ApplyDryRunPolicyChoice(string choice)
+        {
+            if (_dryRunPolicyDropdown == null) return;
+            int idx = _dryRunPolicyDropdown.choices.IndexOf(choice);
+            if (idx < 0 || idx >= _dryRunPolicyOrder.Length) return;
+            var target = _dryRunPolicyOrder[idx];
+            if (DryRunPolicyService.Current != target)
+                DryRunPolicyService.Current = target; // The setter raises OnChanged -> RefreshDryRunPolicyUi
+        }
+
+        private void RefreshDryRunPolicyUi()
+        {
+            var policy = DryRunPolicyService.Current;
+            int idx = Array.IndexOf(_dryRunPolicyOrder, policy);
+            if (_dryRunPolicyDropdown != null && idx >= 0 && idx < _dryRunPolicyDropdown.choices.Count)
+                _dryRunPolicyDropdown.SetValueWithoutNotify(_dryRunPolicyDropdown.choices[idx]);
+            if (_dryRunPolicyHint == null) return;
+            switch (policy)
+            {
+                case DryRunPolicy.HighRisk:
+                    _dryRunPolicyHint.text = SkillsLocalization.Get("dryrun_policy_high_risk_hint");
+                    break;
+                case DryRunPolicy.AllWrites:
+                    _dryRunPolicyHint.text = SkillsLocalization.Get("dryrun_policy_all_writes_hint");
+                    break;
+                default:
+                    _dryRunPolicyHint.text = SkillsLocalization.Get("dryrun_policy_off_hint");
+                    break;
+            }
+        }
+
         private void ApplyModeHintText(SkillsOperatingMode mode)
         {
             if (_modeHint == null) return;
@@ -953,6 +1114,7 @@ namespace UnitySkills
             _tabVisibleUnityCliToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("unitycli"));
             _tabVisibleHistoryToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("history"));
             _tabVisibleAnalyticsToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("analytics"));
+            _tabVisibleEvaluationToggle?.SetValueWithoutNotify(TabVisibilitySettings.GetUserPreference("evaluation"));
 
             // 3) The Pending list — shown only in Approval mode + when there are pending items
             var pending = SkillsModeManager.PendingGrantRequests;

@@ -19,8 +19,9 @@ namespace UnitySkills.Tests.Core
     /// 2. Only structural fields are asserted (errorCode / details.manualDoc / details.surfaceProfile /
     ///    retryStrategy / authorization.blockedBy) and key substrings of doc paths. The hint is natural-language prose meant for an agent to read; its wording is free to change.
     ///
-    /// EditorPrefs hygiene: <c>UnitySkills_SurfaceProfile</c> is shared globally per Unity version, not
-    /// per project, so setup saves the original value and teardown restores it; each test explicitly sets the profile and mode it needs.
+    /// Settings hygiene: <c>UnitySkills_SurfaceProfile</c> is a per-project setting, and during a test run it lives in the
+    /// in-memory store <see cref="ProjectPrefsTestIsolation"/> installs; setup still saves the original value and teardown
+    /// restores it so fixtures do not leak into each other, and each test explicitly sets the profile and mode it needs.
     /// </summary>
     [TestFixture]
     public class SkillsSurfaceProfileTests
@@ -179,22 +180,24 @@ namespace UnitySkills.Tests.Core
         {
             Assume.That(SkillRouter.HasSkill("test_smoke_skills"), Is.True, "test_smoke_skills 未注册。");
 
-            // The gameobject_ prefix is deliberately chosen in a category both profiles hide, and the
+            // The gameobject_ fragment is deliberately chosen in a category both profiles hide, and the
             // probe surface is narrowed to a dozen-odd skills: runAsync=false runs a dryRun per selected skill, and running the full set isn't needed and would be slower.
-            const string prefix = "gameobject_";
+            // The registry is cut with the probe's own nameContains predicate (case-insensitive substring), since names outside
+            // the module carry the fragment too: prefab_create_gameobject_batch is a Prefab write that guide leaves visible.
+            const string fragment = "gameobject_";
             var registry = SkillRouter.GetAllSkillsSnapshotUnfiltered()
-                .Where(s => s.Name.StartsWith(prefix, StringComparison.Ordinal))
+                .Where(s => s.Name.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToArray();
-            Assume.That(registry, Is.Not.Empty, $"注册表里没有 {prefix}* 技能。");
+            Assume.That(registry, Is.Not.Empty, $"注册表里没有 *{fragment}* 技能。");
 
             var expectedHidden = registry.Where(s => IsExpectedHidden(s, profile))
                 .Select(s => s.Name).ToArray();
             var expectedVisible = registry.Where(s => !IsExpectedHidden(s, profile))
                 .Select(s => s.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
             Assert.That(expectedHidden, Is.Not.Empty,
-                $"{profile} 档没有隐藏任何 {prefix}* 技能，这条测试会是空的。");
+                $"{profile} 档没有隐藏任何 *{fragment}* 技能，这条测试会是空的。");
             Assert.That(expectedVisible, Is.Not.Empty,
-                $"{prefix}* 全部被隐藏，无法区分「过滤生效」和「探测本身返回空」。");
+                $"*{fragment}* 全部被隐藏，无法区分「过滤生效」和「探测本身返回空」。");
 
             SkillsSurfaceProfile.Current = profile;
 
@@ -202,7 +205,7 @@ namespace UnitySkills.Tests.Core
             // runAsync=false -> a synchronous response with a results list; the default runAsync=true
             // only returns a jobId, from which no names could be read (that's how v1 was written, caught by its own non-empty guard).
             var response = JObject.Parse(SkillRouter.Execute("test_smoke_skills",
-                "{\"nameContains\":\"" + prefix + "\",\"executeReadOnly\":false," +
+                "{\"nameContains\":\"" + fragment + "\",\"executeReadOnly\":false," +
                 "\"includeMutating\":true,\"runAsync\":false}"));
 
             Assume.That(response["errorCode"], Is.Null,
@@ -231,7 +234,7 @@ namespace UnitySkills.Tests.Core
 
             // Pinned positively: the visible set must all show up without exception, or "no leak" could just mean the probe returned nothing at all.
             Assert.That(reported, Is.EqualTo(expectedVisible),
-                $"{profile} 档下 {prefix}* 的探测名单应与推导的可见集完全一致。");
+                $"{profile} 档下 *{fragment}* 的探测名单应与推导的可见集完全一致。");
         }
 
         /// <summary>
@@ -363,13 +366,13 @@ namespace UnitySkills.Tests.Core
 
             var expected = new Dictionary<SkillCategory, string>
             {
-                { SkillCategory.GameObject, "skills/manual-gameobject/SKILL.md" },
-                { SkillCategory.Component, "skills/manual-component/SKILL.md" },
-                { SkillCategory.Material, "skills/manual-material/SKILL.md" },
-                { SkillCategory.Scene, "skills/manual-scene/SKILL.md" },
+                { SkillCategory.GameObject, "skills/manual-gameobject/MODULE.md" },
+                { SkillCategory.Component, "skills/manual-component/MODULE.md" },
+                { SkillCategory.Material, "skills/manual-material/MODULE.md" },
+                { SkillCategory.Scene, "skills/manual-scene/MODULE.md" },
                 // Sample's write is just GameObject authoring under a different name, so it reuses
                 // the gameobject manual rather than leaving the agent with no doc to read.
-                { SkillCategory.Sample, "skills/manual-gameobject/SKILL.md" },
+                { SkillCategory.Sample, "skills/manual-gameobject/MODULE.md" },
             };
 
             foreach (var (category, skill, args) in WriteProbes)

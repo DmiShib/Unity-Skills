@@ -14,28 +14,45 @@ namespace UnitySkills
         [UnitySkill("prefab_create", "Create a prefab from a GameObject",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
             Tags = new[] { "prefab", "asset", "save", "create" },
-            Outputs = new[] { "prefabPath", "name" },
+            Outputs = new[] { "prefabPath", "name", "connected" },
+            RequiredParams = new[] { "savePath" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true,
             MutatesScene = true, MutatesAssets = true, RiskLevel = "medium")]
-        public static object PrefabCreate(string name = null, int instanceId = 0, string path = null, string savePath = null)
+        public static object PrefabCreate(string name = null, int instanceId = 0, string path = null,
+            [SkillParam("Asset path under Assets/ (or a writable package); '.prefab' is appended when missing. An existing prefab there is overwritten.")]
+            string savePath = null, string entityId = null)
         {
             if (Validate.Required(savePath, "savePath") is object reqErr) return reqErr;
             if (Validate.SafePath(savePath, "savePath") is object pathErr) return pathErr;
 
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
+            savePath = WithPrefabExtension(savePath);
             var dir = Path.GetDirectoryName(savePath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
             var prefab = PrefabUtility.SaveAsPrefabAssetAndConnect(go, savePath, InteractionMode.UserAction);
+            if (prefab == null)
+                return new { error = $"Failed to save '{go.name}' as a prefab at '{savePath}'" };
 
             WorkflowManager.SnapshotCreatedAsset(prefab);
 
-            return new { success = true, prefabPath = savePath, name = prefab.name };
+            var prefabPath = AssetDatabase.GetAssetPath(prefab);
+            return new
+            {
+                success = true,
+                prefabPath,
+                name = prefab.name,
+                connected = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go) == prefabPath
+            };
         }
+
+        // The planner predicts '<savePath>.prefab'; SaveAsPrefabAsset* rejects any other extension.
+        private static string WithPrefabExtension(string assetPath) =>
+            assetPath.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase) ? assetPath : assetPath + ".prefab";
 
         [UnitySkill("prefab_instantiate", "Instantiate a prefab in the scene",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
@@ -43,7 +60,9 @@ namespace UnitySkills
             Outputs = new[] { "name", "instanceId" },
             RequiresInput = new[] { "prefabPath" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object PrefabInstantiate(string prefabPath, float x = 0, float y = 0, float z = 0, string name = null,
+        public static object PrefabInstantiate(string prefabPath,
+            [SkillParam("x/y/z: localPosition relative to the given parent; with no parent* locator, equals world position (scene root).")]
+            float x = 0, float y = 0, float z = 0, string name = null,
             string parentName = null, int parentInstanceId = 0, string parentPath = null, string parentEntityId = null)
         {
             GameObject parentGo = null;
@@ -82,7 +101,9 @@ namespace UnitySkills
             Outputs = new[] { "results", "name", "instanceId", "position" },
             RequiresInput = new[] { "items" },
             TracksWorkflow = true, MutatesScene = true)]
-        public static object PrefabInstantiateBatch(string items)
+        public static object PrefabInstantiateBatch(
+            [SkillParam("JSON array of {prefabPath, x/y/z?, name?, rotX/Y/Z?, scaleX/Y/Z? (default 1), parentName|parentPath|parentInstanceId|parentEntityId?}.")]
+            string items)
         {
             // Cache loaded prefabs to avoid repeated AssetDatabase round trips
             var prefabCache = new System.Collections.Generic.Dictionary<string, GameObject>();
@@ -109,15 +130,20 @@ namespace UnitySkills
                 if (prefab == null)
                     return new { error = $"Prefab not found: {item.prefabPath}" };
 
+                // Resolved before instantiating, so a bad parent leaves no stray instance behind.
+                GameObject parentGo = null;
+                if (!string.IsNullOrEmpty(item.parentEntityId) || !string.IsNullOrEmpty(item.parentName) || item.parentInstanceId != 0 || !string.IsNullOrEmpty(item.parentPath))
+                {
+                    var (foundParent, parentErr) = GameObjectFinder.FindOrError(item.parentName, item.parentInstanceId, item.parentPath, entityId: item.parentEntityId);
+                    if (parentErr != null) return new { error = $"Parent not found for '{item.name ?? item.prefabPath}'" };
+                    parentGo = foundParent;
+                }
+
                 var instance = PrefabUtility.InstantiatePrefab(prefab) as GameObject;
                 if (instance == null)
                     return new { error = $"Failed to instantiate prefab: {item.prefabPath}" };
-                if (!string.IsNullOrEmpty(item.parentEntityId) || !string.IsNullOrEmpty(item.parentName) || item.parentInstanceId != 0 || !string.IsNullOrEmpty(item.parentPath))
-                {
-                    var (parentGo, parentErr) = GameObjectFinder.FindOrError(item.parentName, item.parentInstanceId, item.parentPath, entityId: item.parentEntityId);
-                    if (parentErr != null) return new { error = $"Parent not found for '{item.name ?? item.prefabPath}'" };
+                if (parentGo != null)
                     instance.transform.SetParent(parentGo.transform, false);
-                }
 
                 instance.transform.localPosition = new Vector3(item.x, item.y, item.z);
 
@@ -132,15 +158,18 @@ namespace UnitySkills
 
                 Undo.RegisterCreatedObjectUndo(instance, "Batch Instantiate Prefab");
                 WorkflowManager.SnapshotObject(instance, SnapshotType.Created);
+                var world = instance.transform.position;
+                var local = instance.transform.localPosition;
                 return new
                 {
                     success = true,
                     name = instance.name,
                     entityId = UnityObjectIdUtility.GetEntityId(instance),
                     instanceId = UnityObjectIdUtility.GetObjectId(instance),
-                    position = new { x = item.x, y = item.y, z = item.z }
+                    position = new { x = world.x, y = world.y, z = world.z },
+                    localPosition = new { x = local.x, y = local.y, z = local.z }
                 };
-            }, item => item.prefabPath);
+            }, item => item.prefabPath, atomic: true);
         }
 
         private class BatchInstantiateItem
@@ -162,16 +191,16 @@ namespace UnitySkills
             public string parentEntityId { get; set; }
         }
 
-        [UnitySkill("prefab_apply", "Apply all overrides from prefab instance to the source prefab asset. Equivalent to prefab_apply_overrides.",
+        [UnitySkill("prefab_apply", "Apply all overrides from prefab instance to the source prefab asset. Equivalent to prefab_apply_overrides. Instance edits are not saved to the source prefab until this or prefab_apply_overrides runs.",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
             Tags = new[] { "prefab", "apply", "overrides", "save" },
             Outputs = new[] { "appliedTo" },
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true,
             MutatesScene = true, MutatesAssets = true, RiskLevel = "medium")]
-        public static object PrefabApply(string name = null, int instanceId = 0, string path = null)
+        public static object PrefabApply(string name = null, int instanceId = 0, string path = null, string entityId = null)
         {
-            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (goErr != null) return goErr;
 
             var prefabRoot = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
@@ -193,9 +222,9 @@ namespace UnitySkills
             RequiresInput = new[] { "gameObject" },
             TracksWorkflow = true,
             MutatesScene = true, RiskLevel = "medium")]
-        public static object PrefabUnpack(string name = null, int instanceId = 0, string path = null, bool completely = false)
+        public static object PrefabUnpack(string name = null, int instanceId = 0, string path = null, bool completely = false, string entityId = null)
         {
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             WorkflowManager.SnapshotObject(go);
@@ -205,16 +234,22 @@ namespace UnitySkills
             return new { success = true, unpacked = go.name };
         }
 
-        [UnitySkill("prefab_get_overrides", "Get list of property overrides on a prefab instance",
+        [UnitySkill("prefab_get_overrides", "Count the overrides on a prefab instance (property overrides, added/removed components, added GameObjects); includeDetails=true also lists each one. Locate the instance by name, instanceId or path.",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
             Tags = new[] { "prefab", "overrides", "inspect", "diff" },
             Outputs = new[] { "prefabPath", "propertyOverrides", "addedComponents", "removedComponents", "addedGameObjects", "hasOverrides" },
             RequiresInput = new[] { "gameObject" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object PrefabGetOverrides(string name = null, int instanceId = 0)
+        public static object PrefabGetOverrides(string name = null, int instanceId = 0,
+            [SkillParam("Hierarchy path of the prefab instance (or any object inside it), e.g. Level/Enemy; picks one of several same-name instances.")]
+            string path = null,
+            [SkillParam("false (default): counts only. true: also returns overrides, one entry per property override, added or removed component and added GameObject: kind, gameObjectPath (relative to the instance root, empty = the root), component, componentIndex, property, value.")]
+            bool includeDetails = false,
+            [SkillParam("With includeDetails: max overrides listed, property overrides first, then added components, removed components and added GameObjects. count is how many came back, totalMatched every override, truncated=true means limit cut the list, so raise it to see the rest.")]
+            int limit = 50, string entityId = null)
         {
-            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId);
+            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (goErr != null) return goErr;
 
             var prefabRoot = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
@@ -225,7 +260,7 @@ namespace UnitySkills
             var removedComponents = PrefabUtility.GetRemovedComponents(prefabRoot);
             var addedObjects = PrefabUtility.GetAddedGameObjects(prefabRoot);
 
-            var propOverrides = new System.Collections.Generic.List<object>();
+            var propOverrides = new System.Collections.Generic.List<(PropertyModification modification, UnityEngine.Object live)>();
             if (overrides != null)
             {
                 // GetPropertyModifications returns the bookkeeping entries Unity writes into every
@@ -277,7 +312,7 @@ namespace UnitySkills
                     // dropping a genuine override.
                     if (!liveBySource.TryGetValue(o.target, out var liveInstance))
                     {
-                        propOverrides.Add(new { target = o.target.name, property = o.propertyPath, value = o.value });
+                        propOverrides.Add((o, null));
                         continue;
                     }
 
@@ -286,22 +321,18 @@ namespace UnitySkills
                     if (instProp != null && srcProp != null && SerializedProperty.DataEquals(instProp, srcProp))
                         continue; // Instance value matches the source asset; a phantom bookkeeping entry, not a genuine override
 
-                    propOverrides.Add(new {
-                        target = o.target.name,
-                        property = o.propertyPath,
-                        value = o.value
-                    });
+                    propOverrides.Add((o, liveInstance));
                 }
             }
 
-            return new
+            var response = new System.Collections.Generic.Dictionary<string, object>
             {
-                success = true,
-                prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(prefabRoot),
-                propertyOverrides = propOverrides.Count,
-                addedComponents = addedComponents.Count,
-                removedComponents = removedComponents.Count,
-                addedGameObjects = addedObjects.Count,
+                ["success"] = true,
+                ["prefabPath"] = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(prefabRoot),
+                ["propertyOverrides"] = propOverrides.Count,
+                ["addedComponents"] = addedComponents.Count,
+                ["removedComponents"] = removedComponents.Count,
+                ["addedGameObjects"] = addedObjects.Count,
                 // Reuse the count from the actual field-by-field comparison above rather than
                 // PrefabUtility.HasPrefabInstanceAnyOverrides — that aggregate value reads Unity's
                 // cached modification list, which can be stale for a property just changed in
@@ -309,18 +340,131 @@ namespace UnitySkills
                 // SetDirty/RecordPrefabInstancePropertyModifications to change a Transform field
                 // directly). Deriving hasOverrides from propOverrides.Count keeps these two fields
                 // in the same response self-consistent.
-                hasOverrides = propOverrides.Count > 0 || addedComponents.Count > 0 || removedComponents.Count > 0 || addedObjects.Count > 0
+                ["hasOverrides"] = propOverrides.Count > 0 || addedComponents.Count > 0 || removedComponents.Count > 0 || addedObjects.Count > 0
             };
+
+            // Built from the same lists the counts above come from, one entry per counted override (an override Unity reports
+            // without a live object is listed with a null gameObjectPath, not left out), so totalMatched always equals the four counts.
+            if (includeDetails)
+            {
+                var all = DescribeInstanceOverrides(prefabRoot, propOverrides, addedComponents, removedComponents, addedObjects);
+                var page = all.Take(System.Math.Max(0, limit)).ToList();
+                response["count"] = page.Count;
+                response["totalMatched"] = all.Count;
+                response["truncated"] = all.Count > page.Count;
+                response["overrides"] = page;
+            }
+
+            return response;
+        }
+
+        // One entry per override, none left out: kind (property | addedComponent | removedComponent | addedGameObject),
+        // gameObjectPath relative to the instance root ("" = the root; null when Unity reports no live object for the entry, e.g. a
+        // property's source object with no counterpart in this instance, or a component whose script is missing), component +
+        // componentIndex (the Nth component of exactly that type on the GameObject, as prefab_list_components counts; "GameObject" for
+        // GameObject-level properties), and for properties the propertyPath and value (objectReference when the override is a reference).
+        internal static System.Collections.Generic.List<object> DescribeInstanceOverrides(
+            GameObject instanceRoot,
+            System.Collections.Generic.List<(PropertyModification modification, UnityEngine.Object live)> propertyOverrides,
+            System.Collections.Generic.List<UnityEditor.SceneManagement.AddedComponent> addedComponents,
+            System.Collections.Generic.List<UnityEditor.SceneManagement.RemovedComponent> removedComponents,
+            System.Collections.Generic.List<UnityEditor.SceneManagement.AddedGameObject> addedObjects)
+        {
+            var entries = new System.Collections.Generic.List<object>();
+
+            foreach (var (modification, live) in propertyOverrides)
+            {
+                var owner = live as GameObject ?? (live as Component)?.gameObject;
+                var entry = new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["kind"] = "property",
+                    ["gameObjectPath"] = owner != null ? PathFromInstanceRoot(instanceRoot, owner) : null,
+                    ["component"] = ComponentLabel(modification.target),
+                    ["componentIndex"] = live is Component liveComponent ? ComponentIndex(liveComponent) : 0,
+                    ["property"] = modification.propertyPath,
+                    ["value"] = modification.value
+                };
+                if (modification.objectReference != null)
+                    entry["objectReference"] = DescribeReferenceTarget(modification.objectReference);
+                if (owner == null)
+                    entry["target"] = modification.target.name;
+                entries.Add(entry);
+            }
+
+            foreach (var added in addedComponents)
+            {
+                var component = added.instanceComponent;
+                entries.Add(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["kind"] = "addedComponent",
+                    ["gameObjectPath"] = component != null ? PathFromInstanceRoot(instanceRoot, component.gameObject) : null,
+                    ["component"] = component != null ? component.GetType().Name : null,
+                    ["componentIndex"] = component != null ? ComponentIndex(component) : 0
+                });
+            }
+
+            foreach (var removed in removedComponents)
+            {
+                var owner = removed.containingInstanceGameObject;
+                entries.Add(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["kind"] = "removedComponent",
+                    ["gameObjectPath"] = owner != null ? PathFromInstanceRoot(instanceRoot, owner) : null,
+                    ["component"] = removed.assetComponent != null ? removed.assetComponent.GetType().Name : null
+                });
+            }
+
+            foreach (var added in addedObjects)
+            {
+                var addedGameObject = added.instanceGameObject;
+                entries.Add(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["kind"] = "addedGameObject",
+                    ["gameObjectPath"] = addedGameObject != null ? PathFromInstanceRoot(instanceRoot, addedGameObject) : null,
+                    ["component"] = "GameObject",
+                    ["name"] = addedGameObject != null ? addedGameObject.name : null
+                });
+            }
+
+            return entries;
+        }
+
+        private static string ComponentLabel(UnityEngine.Object target) =>
+            target is Component component ? component.GetType().Name : "GameObject";
+
+        // The same index prefab_list_components reports and prefab_set_serialized_property and the other prefab asset edits take:
+        // the Nth component of exactly this type on its GameObject, so a subclass instance of the base type does not shift it.
+        private static int ComponentIndex(Component component) =>
+            PrefabAssetEditor.IndexOfComponent(component.gameObject, component);
+
+        // Names from the instance root (excluded) down to the object, "/"-joined; "" for the root itself.
+        private static string PathFromInstanceRoot(GameObject instanceRoot, GameObject target)
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            for (var node = target.transform; node != null && node != instanceRoot.transform; node = node.parent)
+                parts.Add(node.name);
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
+        private static string DescribeReferenceTarget(UnityEngine.Object reference)
+        {
+            var assetPath = AssetDatabase.GetAssetPath(reference);
+            if (!string.IsNullOrEmpty(assetPath)) return assetPath;
+            var go = reference as GameObject ?? (reference as Component)?.gameObject;
+            return go != null ? GameObjectFinder.GetPath(go) : reference.name;
         }
 
         [UnitySkill("prefab_revert_overrides", "Revert all overrides on a prefab instance back to prefab values",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
             Tags = new[] { "prefab", "revert", "overrides", "reset" },
             Outputs = new[] { "reverted" },
-            RequiresInput = new[] { "gameObject" }, MutatesScene = true)]
-        public static object PrefabRevertOverrides(string name = null, int instanceId = 0)
+            RequiresInput = new[] { "gameObject" }, TracksWorkflow = true, MutatesScene = true)]
+        public static object PrefabRevertOverrides(string name = null, int instanceId = 0,
+            [SkillParam("Hierarchy path of the prefab instance (or any object inside it), e.g. Level/Enemy; picks one of several same-name instances.")]
+            string path = null, string entityId = null)
         {
-            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId);
+            var (go, findErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (findErr != null) return findErr;
 
             var prefabRoot = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
@@ -334,14 +478,16 @@ namespace UnitySkills
             return new { success = true, reverted = prefabRoot.name };
         }
 
-        [UnitySkill("prefab_apply_overrides", "Apply all overrides from instance to source prefab asset. Equivalent to prefab_apply.",
+        [UnitySkill("prefab_apply_overrides", "Apply all overrides from instance to source prefab asset. Equivalent to prefab_apply. Instance edits are not saved to the source prefab until this or prefab_apply runs.",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
             Tags = new[] { "prefab", "apply", "overrides", "save" },
             Outputs = new[] { "appliedTo" },
             RequiresInput = new[] { "gameObject" }, MutatesAssets = true)]
-        public static object PrefabApplyOverrides(string name = null, int instanceId = 0)
+        public static object PrefabApplyOverrides(string name = null, int instanceId = 0,
+            [SkillParam("Hierarchy path of the prefab instance (or any object inside it), e.g. Level/Enemy; picks one of several same-name instances.")]
+            string path = null, string entityId = null)
         {
-            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId);
+            var (go, goErr) = GameObjectFinder.FindOrError(name: name, instanceId: instanceId, path: path, entityId: entityId);
             if (goErr != null) return goErr;
 
             var prefabRoot = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
@@ -357,7 +503,8 @@ namespace UnitySkills
         [UnitySkill("prefab_create_variant", "Create a prefab variant from an existing prefab",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
             Tags = new[] { "prefab", "variant", "create", "inheritance" },
-            Outputs = new[] { "sourcePath", "variantPath", "name" },
+            Outputs = new[] { "sourcePath", "variantPath", "name", "isVariant" },
+            RequiredParams = new[] { "variantPath" },
             RequiresInput = new[] { "sourcePrefabPath" },
             TracksWorkflow = true, MutatesAssets = true)]
         public static object PrefabCreateVariant(string sourcePrefabPath, string variantPath)
@@ -368,159 +515,362 @@ namespace UnitySkills
             var source = AssetDatabase.LoadAssetAtPath<GameObject>(sourcePrefabPath);
             if (source == null) return new { error = $"Prefab not found: {sourcePrefabPath}" };
 
+            variantPath = WithPrefabExtension(variantPath);
             var dir = Path.GetDirectoryName(variantPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
             var instance = PrefabUtility.InstantiatePrefab(source) as GameObject;
-            var variant = PrefabUtility.SaveAsPrefabAssetAndConnect(
-                instance, variantPath, InteractionMode.AutomatedAction);
-            Object.DestroyImmediate(instance);
+            if (instance == null) return new { error = $"Failed to instantiate prefab: {sourcePrefabPath}" };
+            GameObject variant;
+            try
+            {
+                variant = PrefabUtility.SaveAsPrefabAssetAndConnect(instance, variantPath, InteractionMode.AutomatedAction);
+            }
+            finally
+            {
+                Object.DestroyImmediate(instance);
+            }
+            if (variant == null)
+                return new { error = $"Failed to save a variant of '{sourcePrefabPath}' at '{variantPath}'" };
 
-            return new { success = true, sourcePath = sourcePrefabPath, variantPath, name = variant.name };
+            WorkflowManager.SnapshotCreatedAsset(variant);
+
+            return new
+            {
+                success = true,
+                sourcePath = sourcePrefabPath,
+                variantPath = AssetDatabase.GetAssetPath(variant),
+                name = variant.name,
+                isVariant = PrefabUtility.GetPrefabAssetType(variant) == PrefabAssetType.Variant
+            };
         }
 
-        [UnitySkill("prefab_find_instances", "Find all instances of a prefab in the current scene",
+        [UnitySkill("prefab_find_instances", "Find the instances of a prefab in the current scene: instance roots only (not their children), active ones unless includeInactive is true. totalMatched counts every match; truncated=true means limit cut the list.",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
             Tags = new[] { "prefab", "find", "instances", "scene" },
-            Outputs = new[] { "prefabPath", "count", "instances" },
+            Outputs = new[] { "prefabPath", "count", "totalMatched", "truncated", "instances" },
             RequiresInput = new[] { "prefabPath" },
             ReadOnly = true,
             Mode = SkillMode.SemiAuto)]
-        public static object PrefabFindInstances(string prefabPath, int limit = 50)
+        public static object PrefabFindInstances(string prefabPath,
+            [SkillParam("Max instances returned. count is how many came back, totalMatched every match; truncated=true means limit cut the list, so raise it to see the rest.")]
+            int limit = 50,
+            [SkillParam("false (default): only instances that are active in the hierarchy. true: inactive ones too; each entry's active tells which.")]
+            bool includeInactive = false)
         {
             if (Validate.Required(prefabPath, "prefabPath") is object err) return err;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (prefab == null) return new { error = $"Prefab not found: {prefabPath}" };
 
-            var allObjects = FindHelper.FindAll<GameObject>();
-            var instances = allObjects
-                .Where(go => PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go) == prefabPath)
-                .Take(limit)
-                .Select(go => new { name = go.name, path = GameObjectFinder.GetPath(go), entityId = UnityObjectIdUtility.GetEntityId(go), instanceId = UnityObjectIdUtility.GetObjectId(go) })
+            // Instance roots only: a child of an instance reports the same nearest-root asset path but is no instance itself.
+            // The scene walk (not FindObjectsByType) lists inactive objects, in a stable order, and leaves out Prefab Mode contents.
+            var matches = GameObjectFinder.GetSceneObjects()
+                .Where(go => go != null &&
+                    PrefabUtility.IsAnyPrefabInstanceRoot(go) &&
+                    PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go) == prefabPath &&
+                    (includeInactive || go.activeInHierarchy));
+            var page = GameObjectSkills.TakeWithTotal(matches, limit, out var total);
+            var instances = page
+                .Select(go => new
+                {
+                    name = go.name,
+                    path = GameObjectFinder.GetPath(go),
+                    entityId = UnityObjectIdUtility.GetEntityId(go),
+                    instanceId = UnityObjectIdUtility.GetObjectId(go),
+                    active = go.activeInHierarchy,
+                    nested = PrefabUtility.GetOutermostPrefabInstanceRoot(go) != go
+                })
                 .ToArray();
 
-            return new { success = true, prefabPath, count = instances.Length, instances };
+            return new { success = true, prefabPath, count = instances.Length, totalMatched = total, truncated = total > instances.Length, instances };
         }
 
         [UnitySkill("prefab_set_property", "Set a property on a component inside a Prefab asset file. Supports basic types (int/float/bool/string/enum), vectors, colors, and asset references via assetReferencePath",
             Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
             Tags = new[] { "prefab", "property", "set", "component", "asset" },
             Outputs = new[] { "prefabPath", "gameObject", "component", "property", "valueSet" },
+            RequiredParams = new[] { "propertyName" },
             // Cannot write "prefabAsset": across the whole codebase it appears here alone — this
             // skill doesn't accept that parameter (the asset comes in via prefabPath), and no skill
             // outputs it either, so this token constrains nothing and links nothing up; an agent
             // taking it literally would just get UNKNOWN_PARAM. prefabPath is also prefab_create's
             // return value, so the corrected token also wires both into the Outputs→RequiresInput chain.
             RequiresInput = new[] { "prefabPath", "componentType" },
-            TracksWorkflow = true, MutatesAssets = true)]
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true)]
         public static object PrefabSetProperty(
-            string prefabPath = null, string componentType = null, string propertyName = null,
-            string value = null, string assetReferencePath = null, string gameObjectName = null)
+            string prefabPath = null, string componentType = null,
+            [SkillParam("Tries the exact name, then m_<Name>, _<name> and m_<name> (Unity's serialized-field naming conventions).")]
+            string propertyName = null,
+            string value = null,
+            [SkillParam("For an ObjectReference property; when given it is written and 'value' is ignored even if both are provided.")]
+            string assetReferencePath = null,
+            [SkillParam("Transform.Find path from the prefab root (e.g. 'Child/Grandchild'), or a bare name found anywhere in the hierarchy; omit for the root.")]
+            string gameObjectName = null)
         {
-            if (Validate.Required(prefabPath, "prefabPath") is object reqErr1) return reqErr1;
-            if (Validate.SafePath(prefabPath, "prefabPath") is object pathErr) return pathErr;
-            if (Validate.Required(componentType, "componentType") is object reqErr2) return reqErr2;
-            if (Validate.Required(propertyName, "propertyName") is object reqErr3) return reqErr3;
-
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
-            if (prefab == null) return new { error = $"Prefab not found: {prefabPath}" };
-
-            // Locate the target GameObject inside the prefab (root, or find a child by name)
-            GameObject targetGo = prefab;
-            if (!string.IsNullOrEmpty(gameObjectName))
-            {
-                var child = prefab.transform.Find(gameObjectName);
-                if (child == null)
-                {
-                    foreach (var t in prefab.GetComponentsInChildren<Transform>(true))
-                    {
-                        if (t.name == gameObjectName) { child = t; break; }
-                    }
-                }
-                if (child == null)
-                    return new { error = $"Child GameObject '{gameObjectName}' not found in prefab" };
-                targetGo = child.gameObject;
-            }
-
-            var compType = ComponentSkills.FindComponentType(componentType);
-            if (compType == null)
-                return new { error = $"Component type not found: {componentType}" };
-
-            var comp = targetGo.GetComponent(compType);
-            if (comp == null)
-                return new { error = $"Component '{componentType}' not found on '{targetGo.name}' in prefab" };
-
-            var so = new SerializedObject(comp);
-            var prop = FindSerializedProperty(so, propertyName);
-            if (prop == null)
-                return new { error = $"Property '{propertyName}' not found on {componentType}", availableProperties = ListSerializedProperties(so) };
-
-            WorkflowManager.SnapshotObject(comp);
-
-            // Dispatch the write based on the property type
-            if (!string.IsNullOrEmpty(assetReferencePath))
-            {
-                if (prop.propertyType != SerializedPropertyType.ObjectReference)
-                    return new { error = $"Property '{propertyName}' is not an Object reference field (type: {prop.propertyType})" };
-
-                var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetReferencePath);
-                if (asset == null)
-                    return new { error = $"Asset not found: {assetReferencePath}" };
-
-                prop.objectReferenceValue = asset;
-            }
-            else if (!string.IsNullOrEmpty(value))
-            {
-                bool applied = false;
-                bool typeSupported = true;
-                try
-                {
-                    applied = SetSerializedPropertyValue(prop, value, out typeSupported);
-                }
-                catch (System.Exception ex)
-                {
-                    // For invalid text formats, the converter throws rather than returning null
-                    // (e.g. passing "1,2" for a Vector3, a Quaternion given only two components,
-                    // or a non-numeric key inside JSON-object form). Not catching this would
-                    // surface as an unclassified SKILL_ERROR + abort carrying only the raw parser
-                    // message. No other exception source exists within this call, so this is
-                    // judged to be "the value is the problem" rather than swallowing a real bug.
-                    return new { error = $"Invalid value '{value}' for property '{propertyName}' (type: {prop.propertyType}): {ex.Message}" };
-                }
-
-                if (!applied)
-                {
-                    // "Failed to set value" reads as "your value is wrong" — but for an unsupported
-                    // property type, nothing the caller writes could ever succeed; only spelling
-                    // this out stops it from retrying the same call with a different format.
-                    // Both messages open with their own classifying word ("Invalid" / "Unsupported"),
-                    // so SkillErrorClassifier's leading-word rule yields SEMANTIC_INVALID + fix_and_retry,
-                    // instead of the unclassified SKILL_ERROR + abort the old wording
-                    // "Failed to set value …" used to produce.
-                    return typeSupported
-                        ? new { error = $"Invalid value '{value}' for property '{propertyName}' (type: {prop.propertyType}) — that property type is supported but the text could not be parsed into it." }
-                        : new { error = $"Unsupported serialized property type {prop.propertyType} for property '{propertyName}'. prefab_set_property writes Integer, Float, Boolean, String, Enum, Color, Vector2/3/4, Vector2Int/3Int, Quaternion, Rect, Bounds and LayerMask from 'value'; use assetReferencePath for an ObjectReference field." };
-                }
-            }
-            else
-            {
-                return new { error = "Either 'value' or 'assetReferencePath' must be provided" };
-            }
-
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(comp);
-            AssetDatabase.SaveAssets();
-
-            return new
-            {
-                success = true,
-                prefabPath,
-                gameObject = targetGo.name,
-                component = componentType,
-                property = propertyName,
-                valueSet = !string.IsNullOrEmpty(assetReferencePath) ? assetReferencePath : value
-            };
+            return PrefabAssetEditor.LegacySetProperty(prefabPath, componentType, propertyName,
+                value, assetReferencePath, gameObjectName);
         }
+
+
+        [UnitySkill("prefab_get_info", "Read prefab asset get info. prefabPath is the asset; gameObjectPath is root-relative when accepted.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
+            RequiredParams = new[] { "prefabPath" },
+            Tags = new[] { "prefab", "asset", "query" }, Outputs = new[] { "prefabPath" },
+            ReadOnly = true, Mode = SkillMode.SemiAuto)]
+        public static object PrefabGetInfo(string prefabPath, string gameObjectPath = null) =>
+            PrefabAssetEditor.Read(prefabPath, root => PrefabAssetEditor.DescribeNode(root, PrefabAssetEditor.Resolve(root, gameObjectPath)));
+
+        [UnitySkill("prefab_get_hierarchy", "List the nodes of the prefab asset at prefabPath, inactive ones included, up to limit (default 200; truncated reports a cut). Each node carries its root-relative path, active state, layer, tag and local transform.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
+            RequiredParams = new[] { "prefabPath" },
+            Tags = new[] { "prefab", "asset", "query" }, Outputs = new[] { "prefabPath" },
+            ReadOnly = true, Mode = SkillMode.SemiAuto)]
+        public static object PrefabGetHierarchy(string prefabPath, int limit = 200) =>
+            PrefabAssetEditor.Read(prefabPath, root => PrefabAssetEditor.DescribeHierarchy(root, limit));
+
+        [UnitySkill("prefab_list_components", "Read prefab asset list components. prefabPath is the asset; gameObjectPath is root-relative when accepted.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
+            RequiredParams = new[] { "prefabPath" },
+            Tags = new[] { "prefab", "asset", "query" }, Outputs = new[] { "prefabPath" },
+            ReadOnly = true, Mode = SkillMode.SemiAuto)]
+        public static object PrefabListComponents(string prefabPath, string gameObjectPath = null, bool includeProperties = false,
+            [SkillParam("With includeProperties: also lists the fields the Inspector hides, e.g. Unity's m_ObjectHideFlags / m_PrefabInstance bookkeeping (see prefab_get_serialized_properties).")]
+            bool includeHidden = false) =>
+            PrefabAssetEditor.Read(prefabPath, root => PrefabAssetEditor.DescribeComponents(root, PrefabAssetEditor.Resolve(root, gameObjectPath), includeProperties, includeHidden));
+
+        [UnitySkill("prefab_get_serialized_properties", "Read prefab asset get serialized properties. prefabPath is the asset; gameObjectPath is root-relative when accepted.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Query,
+            RequiredParams = new[] { "prefabPath", "componentType" },
+            Tags = new[] { "prefab", "asset", "query" }, Outputs = new[] { "prefabPath" },
+            ReadOnly = true, Mode = SkillMode.SemiAuto)]
+        public static object PrefabGetSerializedProperties(string prefabPath, string componentType, string gameObjectPath = null, int componentIndex = 0, bool includeChildren = true, int limit = 200,
+            [SkillParam(SerializedPropertySkillUtility.IncludeHiddenNote)]
+            bool includeHidden = false) =>
+            PrefabAssetEditor.Read(prefabPath, root => PrefabAssetEditor.DescribeProperties(root, PrefabAssetEditor.Resolve(root, gameObjectPath), componentType, componentIndex, includeChildren, limit, includeHidden));
+
+        [UnitySkill("prefab_add_component", "Add componentType to the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved. RequireComponent dependencies come along; a DisallowMultipleComponent duplicate is refused.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "prefabPath", "componentType" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabAddComponent(string prefabPath, string componentType, string gameObjectPath = null) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_add_component", new { componentType, gameObjectPath });
+
+        [UnitySkill("prefab_add_component_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, componentType, gameObjectPath}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabAddComponentBatch(
+            [SkillParam("JSON array of {prefabPath, componentType, gameObjectPath? (omitted = root)}, each as in prefab_add_component.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_add_component", items);
+
+        [UnitySkill("prefab_remove_component", "Remove the componentIndex-th (zero-based) componentType from the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved. Transform and components another one requires are refused.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Delete,
+            RequiredParams = new[] { "prefabPath", "componentType" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high")]
+        public static object PrefabRemoveComponent(string prefabPath, string componentType, string gameObjectPath = null, int componentIndex = 0) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_remove_component", new { componentType, gameObjectPath, componentIndex });
+
+        [UnitySkill("prefab_remove_component_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, componentType, gameObjectPath, componentIndex}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Delete,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high")]
+        public static object PrefabRemoveComponentBatch(
+            [SkillParam("JSON array of {prefabPath, componentType, gameObjectPath? (omitted = root), componentIndex? (default 0)}, each as in prefab_remove_component.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_remove_component", items);
+
+        [UnitySkill("prefab_set_component_enabled", "Set enabled on the componentIndex-th (zero-based) componentType of the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "componentType", "enabled" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetComponentEnabled(string prefabPath, string componentType, bool enabled, string gameObjectPath = null, int componentIndex = 0) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_component_enabled", new { componentType, enabled, gameObjectPath, componentIndex });
+
+        [UnitySkill("prefab_set_component_enabled_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, componentType, enabled, gameObjectPath, componentIndex}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetComponentEnabledBatch(
+            [SkillParam("JSON array of {prefabPath, componentType, enabled, gameObjectPath? (omitted = root), componentIndex? (default 0)}, each as in prefab_set_component_enabled.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_component_enabled", items);
+
+        [UnitySkill("prefab_set_serialized_property", "Write propertyPath on the componentIndex-th componentType of the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved. Plain fields take value; an object reference takes one of assetPath, referenceGameObjectPath (with referenceComponentType/referenceComponentIndex for a component in this prefab) or clearReference.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "componentType", "propertyPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetSerializedProperty(string prefabPath, string componentType, string propertyPath, string gameObjectPath = null, int componentIndex = 0, string value = null, string assetPath = null, string referenceGameObjectPath = null, string referenceComponentType = null, int referenceComponentIndex = 0, bool clearReference = false) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_serialized_property", new { componentType, propertyPath, gameObjectPath, componentIndex, value, assetPath, referenceGameObjectPath, referenceComponentType, referenceComponentIndex, clearReference });
+
+        [UnitySkill("prefab_set_serialized_property_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, componentType, propertyPath, gameObjectPath, componentIndex, value, assetPath, referenceGameObjectPath, referenceComponentType, referenceComponentIndex, clearReference}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetSerializedPropertyBatch(
+            [SkillParam("JSON array of {prefabPath, componentType, propertyPath, gameObjectPath? (omitted = root), componentIndex? (default 0), value?, assetPath?, referenceGameObjectPath?, referenceComponentType?, referenceComponentIndex? (default 0), clearReference? (default false)}, each as in prefab_set_serialized_property: value for a plain field, exactly one of assetPath, referenceGameObjectPath or clearReference:true for an object reference.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_serialized_property", items);
+
+        [UnitySkill("prefab_create_gameobject", "Create a node called name under parentPath (root-relative; omitted = root) in the prefab asset at prefabPath, with a RectTransform when rectTransform is true; only that asset is saved. Sibling names must stay unique.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "prefabPath", "name" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabCreateGameObject(string prefabPath, string name, string parentPath = null, bool rectTransform = false) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_create_gameobject", new { name, parentPath, rectTransform });
+
+        [UnitySkill("prefab_create_gameobject_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, name, parentPath, rectTransform}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabCreateGameObjectBatch(
+            [SkillParam("JSON array of {prefabPath, name, parentPath? (omitted = root), rectTransform? (default false)}, each as in prefab_create_gameobject.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_create_gameobject", items);
+
+        [UnitySkill("prefab_delete_gameobject", "Delete the node at gameObjectPath (root-relative) and its subtree from the prefab asset at prefabPath; only that asset is saved. The root and nodes inherited from a variant base or nested prefab are refused.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Delete,
+            RequiredParams = new[] { "prefabPath", "gameObjectPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high")]
+        public static object PrefabDeleteGameObject(string prefabPath, string gameObjectPath) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_delete_gameobject", new { gameObjectPath });
+
+        [UnitySkill("prefab_delete_gameobject_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, gameObjectPath}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Delete,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high")]
+        public static object PrefabDeleteGameObjectBatch(
+            [SkillParam("JSON array of {prefabPath, gameObjectPath}, each as in prefab_delete_gameobject.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_delete_gameobject", items);
+
+        [UnitySkill("prefab_duplicate_gameobject", "Duplicate the node at gameObjectPath (root-relative) and its subtree as a sibling called newName (default <name>_Copy) in the prefab asset at prefabPath; only that asset is saved. The root cannot be duplicated.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "prefabPath", "gameObjectPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabDuplicateGameObject(string prefabPath, string gameObjectPath, string newName = null) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_duplicate_gameobject", new { gameObjectPath, newName });
+
+        [UnitySkill("prefab_duplicate_gameobject_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, gameObjectPath, newName}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Create,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabDuplicateGameObjectBatch(
+            [SkillParam("JSON array of {prefabPath, gameObjectPath, newName? (default <name>_Copy)}, each as in prefab_duplicate_gameobject.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_duplicate_gameobject", items);
+
+        [UnitySkill("prefab_rename_gameobject", "Rename the node at gameObjectPath (root-relative; omitted = root) to newName in the prefab asset at prefabPath; only that asset is saved. Sibling names must stay unique.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "newName" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabRenameGameObject(string prefabPath, string newName, string gameObjectPath = null) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_rename_gameobject", new { newName, gameObjectPath });
+
+        [UnitySkill("prefab_rename_gameobject_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, newName, gameObjectPath}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabRenameGameObjectBatch(
+            [SkillParam("JSON array of {prefabPath, newName, gameObjectPath? (omitted = root)}, each as in prefab_rename_gameobject.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_rename_gameobject", items);
+
+        [UnitySkill("prefab_set_transform", "Set posX/Y/Z, rotX/Y/Z, scaleX/Y/Z, and on a RectTransform anchoredPos, anchorMin, anchorMax, pivot and sizeDelta X/Y, of the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved. Transform axes are local and omitted axes are kept.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetTransform(string prefabPath, string gameObjectPath = null, float? posX = null, float? posY = null, float? posZ = null, float? rotX = null, float? rotY = null, float? rotZ = null, float? scaleX = null, float? scaleY = null, float? scaleZ = null, float? anchoredPosX = null, float? anchoredPosY = null, float? anchorMinX = null, float? anchorMinY = null, float? anchorMaxX = null, float? anchorMaxY = null, float? pivotX = null, float? pivotY = null, float? sizeDeltaX = null, float? sizeDeltaY = null) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_transform", new { gameObjectPath, posX, posY, posZ, rotX, rotY, rotZ, scaleX, scaleY, scaleZ, anchoredPosX, anchoredPosY, anchorMinX, anchorMinY, anchorMaxX, anchorMaxY, pivotX, pivotY, sizeDeltaX, sizeDeltaY });
+
+        [UnitySkill("prefab_set_transform_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, gameObjectPath, posX, posY, posZ, rotX, rotY, rotZ, scaleX, scaleY, scaleZ, anchoredPosX, anchoredPosY, anchorMinX, anchorMinY, anchorMaxX, anchorMaxY, pivotX, pivotY, sizeDeltaX, sizeDeltaY}. Transform axes are local and omitted axes are kept. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetTransformBatch(
+            [SkillParam("JSON array of {prefabPath, gameObjectPath? (omitted = root), posX/Y/Z?, rotX/Y/Z?, scaleX/Y/Z?, anchoredPosX/Y?, anchorMinX/Y?, anchorMaxX/Y?, pivotX/Y?, sizeDeltaX/Y?}, each as in prefab_set_transform: local axes, omitted axes keep their value, and the anchoredPos/anchorMin/anchorMax/pivot/sizeDelta fields need a RectTransform node.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_transform", items);
+
+        [UnitySkill("prefab_set_parent", "Move the node at gameObjectPath under parentPath (both root-relative; omitted parentPath = root) in the prefab asset at prefabPath, keeping its world pose when worldPositionStays is true; only that asset is saved. The root, inherited nodes and cycles are refused.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "gameObjectPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetParent(string prefabPath, string gameObjectPath, string parentPath = null, bool worldPositionStays = false) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_parent", new { gameObjectPath, parentPath, worldPositionStays });
+
+        [UnitySkill("prefab_set_parent_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, gameObjectPath, parentPath, worldPositionStays}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetParentBatch(
+            [SkillParam("JSON array of {prefabPath, gameObjectPath, parentPath? (omitted = root), worldPositionStays? (default false)}, each as in prefab_set_parent.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_parent", items);
+
+        [UnitySkill("prefab_set_active", "Set active (activeSelf) on the node at gameObjectPath (root-relative; omitted = root) in the prefab asset at prefabPath; only that asset is saved.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "active" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetActive(string prefabPath, bool active, string gameObjectPath = null) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_active", new { active, gameObjectPath });
+
+        [UnitySkill("prefab_set_active_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, active, gameObjectPath}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetActiveBatch(
+            [SkillParam("JSON array of {prefabPath, active, gameObjectPath? (omitted = root)}, each as in prefab_set_active.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_active", items);
+
+        [UnitySkill("prefab_set_sibling_index", "Set the sibling index of the node at gameObjectPath (root-relative) to index in the prefab asset at prefabPath; only that asset is saved. The root and inherited nodes are refused.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "prefabPath", "index", "gameObjectPath" },
+            Tags = new[] { "prefab", "asset", "edit" }, Outputs = new[] { "prefabPath", "gameObjectPath" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetSiblingIndex(string prefabPath, int index, string gameObjectPath) =>
+            PrefabAssetEditor.Edit(prefabPath, "prefab_set_sibling_index", new { index, gameObjectPath });
+
+        [UnitySkill("prefab_set_sibling_index_batch", "Edit prefab assets in groups. items: JSON array of {prefabPath, index, gameObjectPath}. Each asset group is atomic; successful assets remain saved when another group fails.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify,
+            RequiredParams = new[] { "items" },
+            Tags = new[] { "prefab", "asset", "batch" }, Outputs = new[] { "totalItems", "successCount", "failCount", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "medium")]
+        public static object PrefabSetSiblingIndexBatch(
+            [SkillParam("JSON array of {prefabPath, gameObjectPath, index}, each as in prefab_set_sibling_index.")]
+            string items) =>
+            PrefabAssetEditor.Batch("prefab_set_sibling_index", items);
+
+        [UnitySkill("prefab_edit_batch", "Atomically edit one prefab asset. steps: JSON array of {skill, args}; only prefab asset edit operations are allowed, maximum 50 steps. Earlier-created paths are available to later steps. dryRun does not load prefab contents: it checks steps against the saved asset only, and a step that depends on an earlier step is checked only when it runs.",
+            Category = SkillCategory.Prefab, Operation = SkillOperation.Modify | SkillOperation.Delete,
+            RequiredParams = new[] { "prefabPath", "steps" },
+            Tags = new[] { "prefab", "asset", "batch", "transaction" }, Outputs = new[] { "prefabPath", "results" },
+            TracksWorkflow = true, SkipAutoPresnapshot = true, MutatesAssets = true, RiskLevel = "high")]
+        public static object PrefabEditBatch(string prefabPath, string steps) =>
+            PrefabAssetEditor.EditSteps(prefabPath, steps);
 
         #region Prefab SerializedProperty Helpers
 
@@ -637,44 +987,21 @@ namespace UnitySkills
         }
 
         /// <summary>
-        /// Looks up a SerializedProperty by name, falling back through Unity naming conventions
-        /// (m_PropertyName, _propertyName).
-        /// </summary>
-        private static SerializedProperty FindSerializedProperty(SerializedObject so, string propertyName)
-        {
-            var prop = so.FindProperty(propertyName);
-            if (prop != null) return prop;
-
-            // Unity convention: m_PropertyName
-            var mName = "m_" + char.ToUpper(propertyName[0]) + propertyName.Substring(1);
-            prop = so.FindProperty(mName);
-            if (prop != null) return prop;
-
-            // Underscore prefix: _propertyName
-            prop = so.FindProperty("_" + propertyName);
-            if (prop != null) return prop;
-
-            // m_ prefix + first letter kept lowercase
-            var mLower = "m_" + propertyName;
-            prop = so.FindProperty(mLower);
-            if (prop != null) return prop;
-
-            return null;
-        }
-
-        /// <summary>
         /// Writes a SerializedProperty's value from a string, returning true on success.
         ///
         /// <para><paramref name="typeSupported"/> distinguishes two kinds of failure — a single
         /// "Failed to set value" message used to conflate them: false means there's no branch here
         /// at all for this <see cref="SerializedPropertyType"/> (nothing the caller writes in
         /// <c>value</c> could work); true means the type is supported but the given text couldn't
-        /// be parsed. This switch is the sole source of truth for which types are supported — only
-        /// the default branch clears this flag.</para>
+        /// be parsed, with the reason in <paramref name="error"/> when one is known. This switch is the
+        /// sole source of truth for which types are supported — only the default branch clears this flag.</para>
         /// </summary>
-        private static bool SetSerializedPropertyValue(SerializedProperty prop, string value, out bool typeSupported)
+        internal static bool SetSerializedPropertyValue(SerializedProperty prop, string value, out bool typeSupported,
+            out string error, out string warning)
         {
             typeSupported = true;
+            error = null;
+            warning = null;
             switch (prop.propertyType)
             {
                 case SerializedPropertyType.Integer:
@@ -690,26 +1017,19 @@ namespace UnitySkills
                     return false;
 
                 case SerializedPropertyType.Boolean:
-                    var lower = value.ToLower().Trim();
-                    prop.boolValue = lower == "true" || lower == "1" || lower == "yes" || lower == "on";
-                    return true;
+                    if (SerializedPropertySkillUtility.IsTypeDefaultText(value)) { prop.boolValue = false; return true; }
+                    if (SkillParamUtil.TryParseBoolText(value, out var boolVal)) { prop.boolValue = boolVal; return true; }
+                    error = "valid values are true, false, 1, 0, yes, no, on, off";
+                    return false;
 
                 case SerializedPropertyType.String:
                     prop.stringValue = value;
                     return true;
 
                 case SerializedPropertyType.Enum:
-                    // Try matching by name first, then fall back to matching by index
-                    if (prop.enumDisplayNames != null)
-                    {
-                        for (int i = 0; i < prop.enumDisplayNames.Length; i++)
-                        {
-                            if (string.Equals(prop.enumDisplayNames[i], value, System.StringComparison.OrdinalIgnoreCase))
-                            { prop.enumValueIndex = i; return true; }
-                        }
-                    }
-                    if (int.TryParse(value, out var enumIdx)) { prop.enumValueIndex = enumIdx; return true; }
-                    return false;
+                    // Same rules as the serialized-property writers: names, display names, "A,B" flags,
+                    // and numbers as member indexes (warned when index and value differ).
+                    return SerializedPropertySkillUtility.TrySetEnum(prop, value, out error, out warning);
 
                 case SerializedPropertyType.Color:
                     var color = ComponentSkills.ConvertValue(value, typeof(Color));
@@ -771,23 +1091,6 @@ namespace UnitySkills
                     typeSupported = false;
                     return false;
             }
-        }
-
-        /// <summary>
-        /// Lists top-level serialized properties, for error diagnostics.
-        /// </summary>
-        private static string[] ListSerializedProperties(SerializedObject so)
-        {
-            var names = new System.Collections.Generic.List<string>();
-            var prop = so.GetIterator();
-            bool enter = true;
-            while (prop.NextVisible(enter) && names.Count < 30)
-            {
-                enter = false;
-                if (prop.name == "m_Script") continue;
-                names.Add(prop.name);
-            }
-            return names.ToArray();
         }
 
         #endregion
